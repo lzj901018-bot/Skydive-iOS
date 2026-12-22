@@ -24,7 +24,7 @@
 - 仅在实际需要键盘输入时注册虚拟键盘，松开按键且空闲约 700 毫秒后释放。保留原有指令校验和确认机制。
 - 中文覆盖配对、主界面、设置、灵动岛、常用错误和其他控制。底层诊断和部分系统提示可能仍为英文。
 
-在 [Actions](https://github.com/lzj901018-bot/Skydive-iOS/actions/workflows/skydive-inner.yml) 选择 Run workflow。主构建选择 Xcode 27 和 iOS 27.1 或更高的真机 SDK，使用 Swift 6 语言模式。包内版本号和 SDK 需通过检查。具体依赖版本、补丁顺序、编译器兼容调整和测试命令见 [构建脚本](.github/workflows/skydive-inner.yml)。构建无需导入任何签名凭据。Actions 下载的是归档，解压后才是 IPA。
+在 [Actions](https://github.com/lzj901018-bot/Skydive-iOS/actions/workflows/skydive-inner.yml) 选择 Run workflow。主构建选择 Xcode 27 和 iOS 27.1 或更高的真机 SDK，使用 Swift 6 语言模式。包内版本号和 SDK 需通过检查。具体依赖版本、补丁顺序、编译器兼容调整和测试命令见 [构建脚本](.github/workflows/skydive-inner.yml)。构建无需导入任何签名凭据。构建成功后，用已登录的浏览器打开这次运行的 Artifacts，直接点以 `.ipa` 结尾的文件，手机上无需解压。另一个带机型后缀的归档可供电脑使用，里面包含相同的 IPA。排队超时的运行没有安装包。
 
 从 [固定的上游源码](https://github.com/dhavlthakkar1991-ux/skydive-ios/tree/1f26b54e2a99138ddcc600ef74f231076ba1f708) 开始，在仓库下的 `upstream/` 内依次执行以下步骤可还原应用改动。编译时脚本会将输入补丁应用到固定版本的 DeviceHub 和 idevice 源码上。
 
@@ -41,7 +41,7 @@ bash Scripts/test-duo-clicks.sh
 
 最后一个补丁只更新测试脚本。主构建单独运行 Rust、Swift、横竖屏与重连测试。可在 macOS 上另行执行 `bash Scripts/test-glide.sh` 验证监督模式。
 
-[备用构建](.github/workflows/duo-compat.yml)使用 Xcode 26.6 编译、固定版本的 [iOS 27.2 SDK 文本接口](https://github.com/xybp888/iOS-SDKs/tree/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.2.sdk) 链接主程序和灵动岛扩展。只使用文本格式的链接描述和 SDK 元数据，无需从镜像引入可执行文件。此路径保留原编译工具信息，校验 Mach-O 的 SDK 版本。设备上的实际显示效果仍需单独确认。
+[备用构建](.github/workflows/duo-compat.yml)使用相应 Mac 上可用的 Xcode 26.x 编译、固定版本的 [iOS 27.2 SDK 文本接口](https://github.com/xybp888/iOS-SDKs/tree/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.2.sdk) 链接主程序和灵动岛扩展。只使用文本格式的链接描述和 SDK 元数据，无需从镜像引入可执行文件。此路径保留原编译工具信息，校验 Mach-O 的 SDK 版本。设备上的实际显示效果仍需单独确认。
 
 ## 来源与许可
 
