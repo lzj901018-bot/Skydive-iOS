@@ -19,8 +19,8 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Skydive 78 · iOS 27.2 link · ${{ inputs.runner || 'macos-26-intel' }}
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    name: Skydive 78 · iOS 27.2 link · ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 55
     defaults:
       run:
@@ -235,8 +235,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Skydive-Duo-ZH-78-${{ inputs.runner || 'macos-26-intel' }}
+          name: Skydive-Duo-ZH-78-${{ inputs.runner || 'macos-15' }}
           path: upstream/Skydive-Duo-ZH-78.ipa
+          if-no-files-found: error
+      - name: Download on iPhone without an outer zip
+        uses: actions/upload-artifact@v7
+        if: success() && runner.os == 'macOS'
+        with:
+          path: upstream/Skydive-Duo-ZH-78.ipa
+          archive: false
           if-no-files-found: error
       - name: Verify host tests
         run: |
