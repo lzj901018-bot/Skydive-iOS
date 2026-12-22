@@ -1,0 +1,673 @@
+diff --git a/Rust/DeviceHubFFI/src/duo.rs b/Rust/DeviceHubFFI/src/duo.rs
+new file mode 100644
+index 0000000..9dc4ff6
+--- /dev/null
++++ b/Rust/DeviceHubFFI/src/duo.rs
+@@ -0,0 +1,247 @@
++use super::*;
++use plist::Value;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++// Set before activating a phone session. The existing key-report format is
++// unchanged. Hardware mode is an opt-in fallback for older input methods.
++static HARDWARE: AtomicBool = AtomicBool::new(false);
++#[unsafe(no_mangle)]
++pub extern "C" fn skydive_keyboard_compat(enabled: bool) {
++    HARDWARE.store(enabled, Ordering::Relaxed);
++}
++pub fn hardware() -> bool {
++    HARDWARE.load(Ordering::Relaxed)
++}
++
++pub struct Info(idevice::core_device::CoreDeviceServiceClient<Box<dyn idevice::ReadWrite>>);
++impl RsdService for Info {
++    fn rsd_service_name() -> std::borrow::Cow<'static, str> {
++        "com.apple.coredevice.deviceinfo".into()
++    }
++    async fn from_stream(stream: Box<dyn idevice::ReadWrite>) -> Result<Self, IdeviceError> {
++        Ok(Self(
++            idevice::core_device::CoreDeviceServiceClient::new(stream).await?,
++        ))
++    }
++}
++
++#[derive(Default, Debug, PartialEq, Eq, Clone)]
++pub struct Panel {
++    pub uid: Option<String>,
++    pub touch: Option<u64>,
++    rotation: Option<u8>,
++    native_wide: bool,
++    pub multiple: bool,
++    pub dark: bool,
++}
++impl Panel {
++    pub fn align(&self, frame: crate::png::PngDimensions, state: &mut OrientationState) {
++        if self.touch.is_none() {
++            return;
++        }
++        let Some(mut turns) = self.rotation else {
++            return;
++        };
++        let sideways = (frame.width > frame.height) != self.native_wide;
++        if sideways != (turns % 2 == 1) {
++            // A late display update during rotation must not override a new
++            // orientation reported by the orientation service.
++            return;
++        }
++        if self.native_wide {
++            turns = (turns + 3) % 4;
++        }
++        let current = match turns {
++            1 => Orientation::LandscapeRight,
++            2 => Orientation::PortraitUpsideDown,
++            3 => Orientation::LandscapeLeft,
++            _ => Orientation::Portrait,
++        };
++        state.orientation = current.clone();
++        state.non_flat_orientation = current;
++    }
++}
++fn choose(value: &Value) -> Option<Panel> {
++    let displays = value.as_dictionary()?.get("displays")?.as_array()?;
++    let mut integrated = 0;
++    let mut lit = Vec::new();
++    for item in displays {
++        let Some(d) = item.as_dictionary() else {
++            continue;
++        };
++        if d.get("external").and_then(Value::as_boolean) == Some(true)
++            || !d
++                .get("type")
++                .and_then(Value::as_dictionary)
++                .is_some_and(|t| t.contains_key("integrated"))
++        {
++            continue;
++        }
++        integrated += 1;
++        let priority = match d.get("backlightState").and_then(Value::as_string) {
++            Some("activeOn") => 3,
++            Some("activeDimmed") => 2,
++            Some("inactiveOn") => 1,
++            _ => continue,
++        };
++        let id = d.get("displayId").and_then(|v| {
++            v.as_unsigned_integer()
++                .or_else(|| v.as_string()?.parse().ok())
++        });
++        let primary = d
++            .get("primary")
++            .and_then(Value::as_boolean)
++            .unwrap_or(id == Some(1));
++        lit.push(((priority, primary), id, d));
++    }
++    if integrated < 2 {
++        return Some(Panel::default());
++    }
++    let mut panel = Panel {
++        multiple: true,
++        ..Panel::default()
++    };
++    let Some(((_, primary), id, display)) = lit.into_iter().max_by_key(|entry| entry.0) else {
++        panel.dark = true;
++        return Some(panel);
++    };
++    if primary {
++        return Some(panel);
++    }
++    // Use the actual identifiers of this integrated panel, never an external
++    // monitor or a hard-coded number. Do not tap on the cover by accident.
++    panel.touch = id.filter(|id| (1..=10).contains(id));
++    panel.uid = display
++        .get("uniqueId")
++        .and_then(Value::as_string)
++        .filter(|s| !s.is_empty() && s.len() <= 256)
++        .map(str::to_owned);
++    panel.dark = panel.touch.is_none() || panel.uid.is_none();
++    panel.rotation = match display.get("currentOrientation").and_then(Value::as_string) {
++        Some("rot0") => Some(0),
++        Some("rot90") => Some(1),
++        Some("rot180") => Some(2),
++        Some("rot270") => Some(3),
++        _ => None,
++    };
++    if let Some(size) = display.get("nativeSize").and_then(Value::as_dictionary) {
++        let number = |k: &str| {
++            size.get(k).and_then(|v| {
++                v.as_real()
++                    .or_else(|| v.as_unsigned_integer().map(|x| x as f64))
++            })
++        };
++        if let (Some(w), Some(h)) = (number("width"), number("height")) {
++            panel.native_wide = w > h;
++        }
++    }
++    Some(panel)
++}
++
++pub async fn read(
++    service: &mut Option<Info>,
++    adapter: &mut tcp::handle::AdapterHandle,
++    handshake: &mut RsdHandshake,
++) -> Option<Panel> {
++    let next = tokio::time::timeout(Duration::from_millis(950), async {
++        if service.is_none() {
++            *service = Info::connect_rsd(adapter, handshake).await.ok();
++        }
++        let value = service
++            .as_mut()?
++            .0
++            .invoke("com.apple.coredevice.feature.getdisplayinfo", None)
++            .await
++            .ok()?;
++        choose(&value)
++    })
++    .await
++    .ok()
++    .flatten();
++    if next.is_none() {
++        *service = None;
++    }
++    next
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn sample(cover: &str, inner: &str) -> Value {
++        let panel = |primary: bool, id: u64, name: &str, light: &str, ext: bool| {
++            let mut d = plist::Dictionary::new();
++            d.insert("displayId".into(), id.into());
++            d.insert("primary".into(), primary.into());
++            d.insert("external".into(), ext.into());
++            d.insert("backlightState".into(), light.into());
++            d.insert("uniqueId".into(), name.into());
++            d.insert("currentOrientation".into(), "rot90".into());
++            let mut t = plist::Dictionary::new();
++            t.insert("integrated".into(), true.into());
++            d.insert("type".into(), Value::Dictionary(t));
++            Value::Dictionary(d)
++        };
++        let mut root = plist::Dictionary::new();
++        root.insert(
++            "displays".into(),
++            Value::Array(vec![
++                panel(true, 1, "cover", cover, false),
++                panel(false, 7, "inside", inner, false),
++                panel(true, 3, "monitor", "activeOn", true),
++            ]),
++        );
++        Value::Dictionary(root)
++    }
++    #[test]
++    fn identifies_unfolded_screenshot_and_touch_as_one_surface() {
++        let p = choose(&sample("off", "activeOn")).unwrap();
++        assert_eq!(p.uid.as_deref(), Some("inside"));
++        assert_eq!(p.touch, Some(7));
++        assert!(!p.dark);
++        assert_eq!(
++            choose(&sample("inactiveOn", "activeDimmed")).unwrap().touch,
++            Some(7)
++        );
++    }
++    #[test]
++    fn leaves_primary_unchanged_ignores_external_and_suspends_in_dark() {
++        let p = choose(&sample("activeOn", "off")).unwrap();
++        assert!(p.multiple && !p.dark && p.uid.is_none() && p.touch.is_none());
++        assert!(choose(&sample("off", "off")).unwrap().dark);
++        let mut v = sample("activeOn", "off");
++        v.as_dictionary_mut()
++            .unwrap()
++            .get_mut("displays")
++            .unwrap()
++            .as_array_mut()
++            .unwrap()
++            .truncate(1);
++        assert_eq!(choose(&v), Some(Panel::default()));
++    }
++    #[test]
++    fn both_inner_landscape_rotations() {
++        let mut p = choose(&sample("off", "activeOn")).unwrap();
++        let mut state = OrientationState {
++            orientation: Orientation::Portrait,
++            non_flat_orientation: Orientation::Portrait,
++            locked: false,
++        };
++        for (rotation, expected) in [
++            (1, DhOrientation::LandscapeRight),
++            (3, DhOrientation::LandscapeLeft),
++        ] {
++            p.rotation = Some(rotation);
++            p.align(
++                crate::png::PngDimensions {
++                    width: 2853,
++                    height: 2007,
++                },
++                &mut state,
++            );
++            assert_eq!(
++                effective_orientation(&state.orientation, &state.non_flat_orientation).unwrap(),
++                expected
++            );
++        }
++    }
++}
+diff --git a/Rust/DeviceHubFFI/src/protocol.rs b/Rust/DeviceHubFFI/src/protocol.rs
+index 50d0452..f701a48 100644
+--- a/Rust/DeviceHubFFI/src/protocol.rs
++++ b/Rust/DeviceHubFFI/src/protocol.rs
+@@ -47,6 +47,9 @@ use crate::{
+     },
+ };
+ 
++#[path = "duo.rs"]
++mod duo;
++
+ const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+ const PAIR_SETUP_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+ const PAIR_VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
+@@ -483,13 +486,14 @@ async fn capture_screenshot(
+         DhSessionState::Connected,
+     )?;
+     let mut screenshot_client = open_screenshot_service(readiness, provider, handshake).await?;
+-    let (screenshot, dimensions) = read_screenshot(&mut screenshot_client).await?;
++    let (screenshot, dimensions) = read_screenshot(&mut screenshot_client, None).await?;
+     emitter.screenshot(screenshot, dimensions)?;
+     Ok(dimensions)
+ }
+ 
+ async fn read_screenshot(
+     screenshot_client: &mut ScreenCaptureServiceClient<Box<dyn idevice::ReadWrite>>,
++    panel_uid: Option<&str>,
+ ) -> Result<(Vec<u8>, crate::png::PngDimensions), PublicFailure> {
+     let screenshot = stage(
+         SCREENSHOT_TIMEOUT,
+@@ -499,7 +503,7 @@ async fn read_screenshot(
+             true,
+             "The target did not return a screenshot.",
+         ),
+-        screenshot_client.take_screenshot(None, ImageFormat::Png),
++        screenshot_client.take_screenshot(panel_uid, ImageFormat::Png),
+     )
+     .await?;
+     let dimensions = validate_png(&screenshot).map_err(|_| {
+@@ -533,8 +537,19 @@ async fn run_png_input_probe(
+         IndigoHidClient::connect_rsd(adapter, handshake)).await?;
+     let mut orientation = stage(INPUT_TIMEOUT, orientation_service_connection_failed(),
+         OrientationServiceClient::connect_rsd(adapter, handshake)).await?;
+-    let keyboard_service_id = stage(INPUT_TIMEOUT, input_service_connection_failed(),
+-        universal_hid.create_keyboard_service(&KeyboardServiceConfiguration::default())).await?;
++    // No keyboard service while viewing or tapping. Only an actual AI
++    // keystroke creates a device. A service ID of zero is never valid.
++    let mut keyboard_service_id = 0;
++    let mut keyboard_until = tokio::time::Instant::now();
++    let hardware = duo::hardware();
++    let mut info = None;
++    let (mut display_adapter, mut display_handshake) = (adapter.clone(), handshake.clone());
++    let mut panel = duo::read(&mut info, &mut display_adapter, &mut display_handshake).await.unwrap_or_default();
++    if panel.dark { return Err(panel_unavailable()); }
++    if !panel.multiple { info = None; }
++    indigo_hid.select_panel(panel.touch);
++    let mut display_failures = 0;
++    let mut need_two_frames = panel.multiple;
+     tokio::time::sleep(Duration::from_millis(300)).await;
+     let mut screen = open_screenshot_service(readiness, adapter, handshake).await?;
+     let mut previous_orientation = stage(INPUT_TIMEOUT, orientation_state_failed(),
+@@ -548,14 +563,15 @@ async fn run_png_input_probe(
+     tokio::pin!(launches);
+     let result = 'probe: loop {
+         let capture_at = next_capture;
++        let uid = panel.uid.clone();
+         let capture = async {
+             tokio::time::sleep_until(capture_at).await;
+             // Reuse the service between frames. Reconnect if iOS closes it.
+-            match read_screenshot(&mut screen).await {
++            match read_screenshot(&mut screen, uid.as_deref()).await {
+                 Ok(frame) => Ok(frame),
+                 Err(_) => {
+                     screen = open_screenshot_service(readiness, adapter, handshake).await?;
+-                    read_screenshot(&mut screen).await
++                    read_screenshot(&mut screen, uid.as_deref()).await
+                 }
+             }
+         };
+@@ -565,6 +581,14 @@ async fn run_png_input_probe(
+                 biased;
+                 _ = cancellation.changed() => break 'probe Ok(()),
+                 _ = &mut launches => unreachable!("launch worker never completes"),
++                _ = tokio::time::sleep_until(keyboard_until),
++                    if should_detach_keyboard(keyboard_service_id, &cleanup) => {
++                    if let Err(failure) = stage(INPUT_TIMEOUT, input_service_connection_failed(),
++                        universal_hid.detach_typing_service(keyboard_service_id)).await {
++                        break 'probe Err(failure);
++                    }
++                    keyboard_service_id = 0;
++                }
+                 command = controls.receive() => {
+                     let Some(command) = command else {
+                         break 'probe Err(PublicFailure::new("control_channel_closed",
+@@ -575,23 +599,65 @@ async fn run_png_input_probe(
+                         break 'probe Err(PublicFailure::new("unsupported_probe_command",
+                             "png_input", false, "This runtime accepts touch, keyboard and cleanup."));
+                     }
++                    let typing = matches!(&command, ControlCommand::Keyboard(_));
++                    if typing && keyboard_service_id == 0 {
++                        keyboard_service_id = match stage(INPUT_TIMEOUT, input_service_connection_failed(),
++                            universal_hid.attach_typing_service(&KeyboardServiceConfiguration::default(), hardware)).await {
++                            Ok(id) => id,
++                            Err(failure) => break 'probe Err(failure),
++                        };
++                        tokio::time::sleep(Duration::from_millis(130)).await;
++                    }
+                     if let Err(failure) = handle_control_command(command, None, 0,
+                         &mut universal_hid, keyboard_service_id, &mut indigo_hid,
+                         &mut orientation, &mut cleanup).await {
+                         break 'probe Err(failure);
+                     }
++                    if typing {
++                        keyboard_until = tokio::time::Instant::now() + Duration::from_millis(700);
++                    }
+                 }
+                 outcome = &mut capture => {
+                     let (screenshot, dimensions) = match outcome {
+                         Ok(capture) => capture,
+                         Err(failure) => break 'probe Err(failure),
+                     };
+-                    let after = match stage(INPUT_TIMEOUT, orientation_state_failed(),
++                    let mut after = match stage(INPUT_TIMEOUT, orientation_state_failed(),
+                         orientation.current_orientation()).await {
+                         Ok(state) => state,
+                         Err(failure) => break 'probe Err(failure),
+                     };
+-                    if probe_orientation_matches(dimensions, &previous_orientation, &after) {
++                    // Re-check before publishing. On a fold/rotation, discard the
++                    // in-flight frame, release on the OLD display, then wait
++                    // for two consistent observations of the new orientation.
++                    let mut stable = true;
++                    if panel.multiple {
++                        let sample = duo::read(&mut info, &mut display_adapter, &mut display_handshake).await;
++                        match sample {
++                            Some(next) if next.multiple && !next.dark => {
++                                display_failures = 0;
++                                if next != panel {
++                                    stable = false;
++                                    panel = next;
++                                    need_two_frames = true;
++                                }
++                            }
++                            _ => {
++                                display_failures += 1;
++                                if display_failures >= 3 { break 'probe Err(panel_unavailable()); }
++                                stable = false;
++                                need_two_frames = true;
++                            }
++                        }
++                        if stable {
++                            panel.align(dimensions, &mut after);
++                            if need_two_frames {
++                                stable = false;
++                                need_two_frames = false;
++                            }
++                        }
++                    }
++                    if stable && probe_orientation_matches(dimensions, &previous_orientation, &after) {
+                         if let Err(failure) = publish_probe_screenshot(emitter, screenshot, dimensions, &after) {
+                             break 'probe Err(failure);
+                         }
+@@ -613,6 +679,7 @@ async fn run_png_input_probe(
+                             break 'probe Err(failure);
+                         }
+                     }
++                    indigo_hid.select_panel(panel.touch);
+                     previous_orientation = after;
+                     next_capture = tokio::time::Instant::now() + Duration::from_millis(65);
+                     break;
+@@ -621,9 +688,22 @@ async fn run_png_input_probe(
+         }
+     };
+     cleanup_inputs(&mut cleanup, &mut universal_hid, keyboard_service_id, &mut indigo_hid).await;
++    if keyboard_service_id != 0 {
++        let _ = tokio::time::timeout(INPUT_TIMEOUT,
++            universal_hid.detach_typing_service(keyboard_service_id)).await;
++    }
+     result
+ }
+ 
++fn should_detach_keyboard(id: u64, cleanup: &InputCleanupState) -> bool {
++    id != 0 && cleanup.pressed_keys.is_empty()
++}
++
++fn panel_unavailable() -> PublicFailure {
++    PublicFailure::new("panel_unavailable", "screenshot", true,
++        "无法确认当前亮起的内置屏幕。请解锁设备，待屏幕稳定后重连。")
++}
++
+ fn publish_probe_screenshot(
+     emitter: &EventEmitter,
+     screenshot: Vec<u8>,
+@@ -670,6 +750,17 @@ fn png_input_command_allowed(command: &ControlCommand) -> bool {
+ #[cfg(test)]
+ mod png_input_tests {
+     use super::*;
++    #[test]
++    fn keyboard_detaches_only_when_idle_and_registered() {
++        let mut c = InputCleanupState::default();
++        assert!(!should_detach_keyboard(0, &c));
++        assert!(should_detach_keyboard(3, &c));
++        c.pressed_keys.insert(4, 0);
++        assert!(!should_detach_keyboard(3, &c));
++        c.pressed_keys.clear();
++        assert!(should_detach_keyboard(3, &c));
++    }
++
+     #[test]
+     fn screenshot_requires_stable_orientation_and_matching_dimensions() {
+         fn state(orientation: Orientation) -> OrientationState {
+@@ -1083,8 +1174,8 @@ impl InputReleaseSink for HidInputReleaseSink<'_> {
+     async fn release(&mut self, action: InputReleaseAction) -> Result<(), HidError> {
+         match action {
+             InputReleaseAction::Touch => {
+-                self.universal_hid
+-                    .send_touch(TouchEvent::Cancel, None)
++                self.indigo_hid
++                    .touch_on_active_panel(self.universal_hid, TouchEvent::Cancel)
+                     .await
+             }
+             InputReleaseAction::Keyboard => {
+@@ -1356,35 +1447,35 @@ async fn handle_control_command(
+                     // Pessimistically mark active before the compound operation
+                     // so a failed release is balanced by teardown.
+                     cleanup.touch_active = true;
+-                    universal_hid
+-                        .tap(x, y)
++                    indigo_hid
++                        .tap_on_active_panel(universal_hid, x, y)
+                         .await
+                         .map_err(|error| classify_hid_error(error, "touch_input"))?;
+                     cleanup.touch_active = false;
+                 }
+                 TouchIntent::Down { x, y } => {
+-                    universal_hid
+-                        .send_touch(TouchEvent::Down(TouchPoint::new(x, y)), None)
++                    indigo_hid
++                        .touch_on_active_panel(universal_hid, TouchEvent::Down(TouchPoint::new(x, y)))
+                         .await
+                         .map_err(|error| classify_hid_error(error, "touch_input"))?;
+                     cleanup.touch_active = true;
+                 }
+                 TouchIntent::Move { x, y } => {
+-                    universal_hid
+-                        .send_touch(TouchEvent::Move(TouchPoint::new(x, y)), None)
++                    indigo_hid
++                        .touch_on_active_panel(universal_hid, TouchEvent::Move(TouchPoint::new(x, y)))
+                         .await
+                         .map_err(|error| classify_hid_error(error, "touch_input"))?;
+                 }
+                 TouchIntent::Up { x, y } => {
+-                    universal_hid
+-                        .send_touch(TouchEvent::Up(TouchPoint::new(x, y)), None)
++                    indigo_hid
++                        .touch_on_active_panel(universal_hid, TouchEvent::Up(TouchPoint::new(x, y)))
+                         .await
+                         .map_err(|error| classify_hid_error(error, "touch_input"))?;
+                     cleanup.touch_active = false;
+                 }
+                 TouchIntent::Cancel => {
+-                    universal_hid
+-                        .send_touch(TouchEvent::Cancel, None)
++                    indigo_hid
++                        .touch_on_active_panel(universal_hid, TouchEvent::Cancel)
+                         .await
+                         .map_err(|error| classify_hid_error(error, "touch_input"))?;
+                     cleanup.touch_active = false;
+diff --git a/Vendor/idevice/idevice/src/services/core_device/hid.rs b/Vendor/idevice/idevice/src/services/core_device/hid.rs
+index db5be60..1066f89 100644
+--- a/Vendor/idevice/idevice/src/services/core_device/hid.rs
++++ b/Vendor/idevice/idevice/src/services/core_device/hid.rs
+@@ -551,8 +551,15 @@ fn universal_hid_request(payload: Dictionary) -> Dictionary {
+ }
+ 
+ fn build_create_keyboard_service_request(config: &KeyboardServiceConfiguration) -> Dictionary {
+-    let usage = XPCObject::Int64(6);
+-    let usage_page = XPCObject::Int64(1);
++    keyboard_request(config, true)
++}
++
++fn keyboard_request(config: &KeyboardServiceConfiguration, hardware: bool) -> Dictionary {
++    // With zero usage and page the OS can keep showing its on-screen keyboard.
++    // Match both copies of the metadata, leaving the HID reports unchanged.
++    let (key, page): (u32,u32) = if hardware { (6,1) } else { (0,0) };
++    let usage = XPCObject::Int64(i64::from(key));
++    let usage_page = XPCObject::Int64(i64::from(page));
+     let vendor_id = XPCObject::Int64(i64::from(config.vendor_id));
+     let product_id = XPCObject::Int64(i64::from(config.product_id));
+     let service_id = XPCObject::UInt64(config.service_id);
+@@ -616,8 +623,8 @@ fn build_create_keyboard_service_request(config: &KeyboardServiceConfiguration)
+         "DeviceUsagePairs".into(),
+         XPCObject::Array(vec![XPCObject::Dictionary(usage_pair)]),
+     );
+-    properties.insert("PrimaryUsage".into(), XPCObject::UInt64(6));
+-    properties.insert("PrimaryUsagePage".into(), XPCObject::UInt64(1));
++    properties.insert("PrimaryUsage".into(), XPCObject::UInt64(u64::from(key)));
++    properties.insert("PrimaryUsagePage".into(), XPCObject::UInt64(u64::from(page)));
+     properties.insert("Product".into(), XPCObject::String(config.product.clone()));
+     properties.insert("ProductID".into(), product_id);
+     properties.insert("VendorID".into(), vendor_id);
+@@ -758,6 +765,8 @@ fn build_indigo_keyboard_request(usage_code: u16, state: ButtonState) -> Diction
+ pub struct IndigoHidClient<R: ReadWrite> {
+     inner: RemoteXpcClient<R>,
+     buttons: ButtonTracker,
++    panel: Option<u64>,
++    finger: TouchState,
+ }
+ 
+ #[cfg(feature = "rsd")]
+@@ -772,6 +781,8 @@ impl crate::RsdService for IndigoHidClient<Box<dyn ReadWrite>> {
+         Ok(Self {
+             inner,
+             buttons: ButtonTracker::default(),
++            panel: None,
++            finger: TouchState::default(),
+         })
+     }
+ }
+@@ -781,9 +792,60 @@ impl<R: ReadWrite> IndigoHidClient<R> {
+         Self {
+             inner,
+             buttons: ButtonTracker::default(),
++            panel: None,
++            finger: TouchState::default(),
+         }
+     }
+ 
++    /// Set this only between gestures, after releasing the previous surface.
++    pub fn select_panel(&mut self, panel: Option<u64>) {
++        self.panel = panel;
++    }
++
++    pub async fn touch_on_active_panel(
++        &mut self, main: &mut UniversalHidServiceClient<R>, event: TouchEvent,
++    ) -> Result<(), HidError> {
++        let Some(id) = self.panel else {
++            return main.send_touch(event, None).await;
++        };
++        if !(1..=10).contains(&id) {
++            return Err(HidInputError::InvalidUsage { field: "displayId", value: id }.into());
++        }
++        let mut next = self.finger;
++        let sample = next.transition(event)?;
++        let phase = match event {
++            TouchEvent::Down(_) => 0, TouchEvent::Move(_) => 1,
++            TouchEvent::Up(_) | TouchEvent::Cancel => 2,
++        };
++        let mut point = Dictionary::new();
++        for (key,v) in [("x",sample.point.x),("y",sample.point.y)] {
++            point.insert(key.into(), XPCObject::Double(f64::from(v) / f64::from(u16::MAX)));
++        }
++        let mut data = Dictionary::new();
++        data.insert("pointOne".into(),XPCObject::Dictionary(point));
++        for (key,v) in [("target",id),("edge",0),("eventType",phase)] {
++            data.insert(key.into(), XPCObject::UInt64(v));
++        }
++        let mut request = Dictionary::new();
++        request.insert("messageType".into(),XPCObject::String("IndigoDigitizerEvent".into()));
++        request.insert("featureIdentifier".into(),
++            XPCObject::String("com.apple.coredevice.feature.remote.hid.digitizer".into()));
++        request.insert("payload".into(),XPCObject::Dictionary(data));
++        self.inner.send_object(request, false).await?;
++        self.finger = next;
++        Ok(())
++    }
++
++    pub async fn tap_on_active_panel(
++        &mut self, main: &mut UniversalHidServiceClient<R>, x: u16, y: u16,
++    ) -> Result<(), HidError> {
++        if self.panel.is_none() { return main.tap(x,y).await; }
++        let point = TouchPoint::new(x, y);
++        self.touch_on_active_panel(main,TouchEvent::Down(point)).await?;
++        crate::time::sleep(std::time::Duration::from_millis(50)).await;
++        self.touch_on_active_panel(main,TouchEvent::Up(point)).await
++    }
++
+     /// Send an `IndigoButtonEvent`: a single hardware-button state change.
+     ///
+     /// * `usage_page` - HID usage page (e.g. `0x0C` Consumer for media keys,
+@@ -1047,8 +1109,15 @@ impl<R: ReadWrite> UniversalHidServiceClient<R> {
+         &mut self,
+         configuration: &KeyboardServiceConfiguration,
+     ) -> Result<u64, HidError> {
++        self.attach_typing_service(configuration, true).await
++    }
++
++    pub async fn attach_typing_service(
++        &mut self, configuration: &KeyboardServiceConfiguration, hardware: bool,
++    ) -> Result<u64,HidError> {
+         configuration.validate()?;
+-        let request = build_create_keyboard_service_request(configuration);
++        let request = if hardware { build_create_keyboard_service_request(configuration) }
++            else { keyboard_request(configuration, false) };
+         self.inner.send_object(request, true).await?;
+         let response = self.inner.recv().await?;
+         let service_id = parse_created_keyboard_service_id(&response)?;
+@@ -1056,6 +1125,22 @@ impl<R: ReadWrite> UniversalHidServiceClient<R> {
+         Ok(service_id)
+     }
+ 
++    /// Only remove a service created by this connection.
++    pub async fn detach_typing_service(&mut self, id: u64) -> Result<(), HidError> {
++        if !self.keyboards.contains_key(&id) {
++            return Err(HidInputError::KeyboardNotRegistered.into());
++        }
++        for op in ["resetGestureState", "removeService"] {
++            let mut arg = Dictionary::new();
++            arg.insert("_0".into(), XPCObject::UInt64(id));
++            let mut data = Dictionary::new();
++            data.insert(op.into(), XPCObject::Dictionary(arg));
++            self.inner.send_object(universal_hid_request(data), false).await?;
++        }
++        self.keyboards.remove(&id);
++        Ok(())
++    }
++
+     async fn send_keyboard_state(
+         &mut self,
+         service_id: u64,
