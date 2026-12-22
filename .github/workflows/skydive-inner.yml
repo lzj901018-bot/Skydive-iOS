@@ -36,6 +36,7 @@ jobs:
           git apply --whitespace=nowarn ../Duo/app.patch
           cp ../Duo/native.patch Patches/duo-input.patch
           git apply --whitespace=nowarn ../Updates/rotation.patch
+          git apply --whitespace=nowarn ../Updates/controls-zh.patch
           python3 Scripts/test-bootstrap.py
           git diff --check -- Config Examples
           swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
@@ -112,6 +113,8 @@ jobs:
           s=s[:s.index('SDKROOT="$(/usr/bin/xcrun --sdk iphonesimulator')] + s[s.index('readonly DEVICE_LIBRARY='):]
           s=s.replace(' || ! -s "$SIMULATOR_LIBRARY"', '').replace('  -library "$SIMULATOR_LIBRARY" \\\n  -headers "$HEADER_DIRECTORY" \\\n','')
           assert '-library "$SIMULATOR_LIBRARY"' not in s
+          s=s.replace('in "$DEVICE_TARGET" "$SIMULATOR_TARGET";','in "$DEVICE_TARGET";')
+          assert 'for target in "$DEVICE_TARGET";' in s
           script.write_text(s)
           check=Path(hub+'Scripts/verify-protocol-xcframework.sh')
           s=check.read_text().replace('in "$DEVICE_SLICE" "$SIMULATOR_SLICE";','in "$DEVICE_SLICE";')
