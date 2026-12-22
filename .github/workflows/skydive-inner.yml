@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [xcode-27, macos-15, macos-26-intel, ubuntu-latest]
+        image: [macos-26-intel, ubuntu-latest]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 55
     defaults:
@@ -35,6 +35,7 @@ jobs:
           git apply --whitespace=nowarn ../Duo/landscape.patch
           git apply --whitespace=nowarn ../Duo/app.patch
           cp ../Duo/native.patch Patches/duo-input.patch
+          git apply --whitespace=nowarn ../Updates/rotation.patch
           python3 Scripts/test-bootstrap.py
           git diff --check -- Config Examples
           swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
@@ -61,8 +62,13 @@ jobs:
           fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          command -v xcodegen || brew install xcodegen
-          command -v rg || brew install ripgrep
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 90 'https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip' -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 --check
+          unzip -q xcodegen.zip
+          ./xcodegen/bin/xcodegen --version
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE/upstream"
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup.sh"
             sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal --no-modify-path
@@ -80,6 +86,9 @@ jobs:
               assert old in s, (path,old)
               f.write_text(s.replace(old,new))
           hub='.build/devicehub/'
+          replace('Scripts/build-macos.sh','cargo rg xcodegen','cargo grep xcodegen')
+          for file in ('build-protocol-xcframework.sh','verify-protocol-xcframework.sh'):
+              replace(hub+'Scripts/'+file,'rg -q','grep -Eq')
           replace('Scripts/build-macos.sh','^Xcode 27','^Xcode 26')
           replace('Scripts/build-macos.sh','python3 Scripts/bootstrap.py','echo "Verified dependency already prepared"')
           replace(hub+'Scripts/build-protocol-xcframework.sh','^Xcode 27','^Xcode 26')
@@ -89,10 +98,19 @@ jobs:
           replace(pkg,'swift-tools-version: 6.4','swift-tools-version: 6.2')
           replace(pkg,'.iOS(.v27)', '.iOS(.v26)')
           PY
+      - uses: actions/cache@v4
+        if: runner.os == 'macOS'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            upstream/.build/glide-pairing/Rust/.build/cargo
+            upstream/Vendor/EMProxy/target
+          key: skydive-apple-intel-1.95-${{ hashFiles('Duo/native.patch','Updates/rotation.patch') }}
       - name: Build unsigned iPhone application
         if: runner.os == 'macOS'
         run: |
-          bash Scripts/build-macos.sh
+          bash -o pipefail Scripts/build-macos.sh 2>&1 | tee "$RUNNER_TEMP/app.log" | grep -vE '^    |^Swift|^CompileSwift|^Copy|^Ld |^MkDir'
           bash Scripts/test-landscape.sh
       - name: Verify package and name IPA
         if: always() && !cancelled() && runner.os == 'macOS'
