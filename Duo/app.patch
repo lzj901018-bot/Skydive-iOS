@@ -1,0 +1,1735 @@
+diff --git a/Config/Activity.plist b/Config/Activity.plist
+index 85599c0..f8b9a59 100644
+--- a/Config/Activity.plist
++++ b/Config/Activity.plist
+@@ -8,7 +8,7 @@
+   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+   <key>CFBundleDisplayName</key><string>Skydive</string>
+   <key>CFBundleShortVersionString</key><string>0.30.0</string>
+-  <key>CFBundleVersion</key><string>76</string>
++  <key>CFBundleVersion</key><string>77</string>
+   <key>NSExtension</key><dict>
+     <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
+   </dict>
+diff --git a/Config/Info.plist b/Config/Info.plist
+index b8dc9a5..514b11e 100644
+--- a/Config/Info.plist
++++ b/Config/Info.plist
+@@ -1,18 +1,19 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0"><dict>
+-  <key>CFBundleDevelopmentRegion</key><string>en</string>
++  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
++  <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
+   <key>CFBundleDisplayName</key><string>Skydive</string>
+   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+   <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+   <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+   <key>CFBundlePackageType</key><string>APPL</string>
+   <key>CFBundleShortVersionString</key><string>0.30.0</string>
+-  <key>CFBundleVersion</key><string>76</string>
++  <key>CFBundleVersion</key><string>77</string>
+   <key>UIBackgroundModes</key><array><string>audio</string><string>processing</string></array>
+   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).probe.*</string></array>
+-  <key>NSMicrophoneUsageDescription</key><string>Share your voice with OpenAI during a live session.</string>
+-  <key>NSLocalNetworkUsageDescription</key><string>Skydive uses the local network to find and pair with this iPhone so you can control it by voice.</string>
++  <key>NSMicrophoneUsageDescription</key><string>实时会话期间，麦克风采集的声音会分享给 OpenAI。</string>
++  <key>NSLocalNetworkUsageDescription</key><string>Skydive 通过本地网络发现并配对这台 iPhone，以便你用语音控制手机。</string>
+   <key>NSBonjourServices</key><array>
+     <string>_remotepairing-pairable-host._tcp</string>
+     <string>_remotepairing._tcp</string>
+diff --git a/Examples/CellUseDemo/GlideAccount.swift b/Examples/CellUseDemo/GlideAccount.swift
+index 87a9eb8..6e13212 100644
+--- a/Examples/CellUseDemo/GlideAccount.swift
++++ b/Examples/CellUseDemo/GlideAccount.swift
+@@ -34,12 +34,12 @@ struct SessionVault {
+         if status == errSecItemNotFound {
+             status = SecItemAdd(query.merging(attributes){ _,v in v } as CFDictionary,nil)
+         }
+-        guard status == errSecSuccess else { throw GlideError("Unlock your phone to save your sign-in.") }
++        guard status == errSecSuccess else { throw GlideError("请解锁手机保存登录信息。") }
+     }
+     func clear() throws {
+         let status = SecItemDelete(query as CFDictionary)
+         guard status == errSecSuccess || status == errSecItemNotFound else {
+-            throw GlideError("Couldn’t remove the saved sign-in. Unlock your iPhone and try again.")
++            throw GlideError("无法移除登录信息，请解锁后重试。")
+         }
+     }
+ }
+@@ -75,10 +75,10 @@ struct SessionVault {
+         if path.hasSuffix("deviceauth/token"), [403,404].contains(status) { return nil }
+         if values["grant_type"] == "refresh_token", [400,401].contains(status) {
+             try logout()
+-            throw GlideError("Your sign-in expired. Connect ChatGPT again.")
++            throw GlideError("登录已过期，请重新连接 ChatGPT。")
+         }
+         guard status == 200, let json = try JSONSerialization.jsonObject(with:data) as? [String:Any] else {
+-            throw GlideError("Sign-in failed (HTTP \(status)). Check device code access in ChatGPT settings.")
++            throw GlideError("登录失败（HTTP \(status)）。请检查 ChatGPT 设置中的设备代码授权。")
+         }
+         return json
+     }
+@@ -103,7 +103,7 @@ struct SessionVault {
+         defer { busy = false; code = "" }
+         guard let start = try await post("/api/accounts/deviceauth/usercode", ["client_id":client]),
+               let id = start["device_auth_id"] as? String, let userCode = start["user_code"] as? String else {
+-            throw GlideError("OpenAI did not return a device code.")
++            throw GlideError("OpenAI 未返回设备代码。")
+         }
+         code = userCode
+         let interval = max(2, min(60, Int(String(describing:start["interval"] ?? 5)) ?? 5))
+@@ -112,19 +112,19 @@ struct SessionVault {
+             try await Task.sleep(for:.seconds(interval))
+             guard let grant = try await post("/api/accounts/deviceauth/token", ["device_auth_id":id,"user_code":userCode]) else { continue }
+             guard let auth = grant["authorization_code"] as? String, let verifier = grant["code_verifier"] as? String else {
+-                throw GlideError("OpenAI did not complete sign-in.")
++                throw GlideError("OpenAI 登录未完成。")
+             }
+             try await exchange(auth,verifier:verifier,redirect:issuer+"/deviceauth/callback")
+             return
+         }
+-        throw GlideError("Sign-in expired. Request a new code.")
++        throw GlideError("登录过期，请获取新代码。")
+     }
+ 
+     private func exchange(_ auth:String, verifier:String, redirect:String) async throws {
+         guard let result = try await post("/oauth/token", ["grant_type":"authorization_code","code":auth,
+                     "redirect_uri":redirect,"client_id":client,"code_verifier":verifier],form:true),
+                   let access = result["access_token"] as? String, !access.isEmpty else {
+-                throw GlideError("OpenAI did not complete sign-in.")
++                throw GlideError("OpenAI 登录未完成。")
+             }
+             var accountID: String?
+             if let token = result["id_token"] as? String {
+@@ -153,11 +153,11 @@ struct SessionVault {
+     private func renew(_ old: GlideSession) async throws {
+         guard let refresh = old.refresh, !refresh.isEmpty else {
+             try logout()
+-            throw GlideError("Your sign-in expired. Connect ChatGPT again.")
++            throw GlideError("登录已过期，请重新连接 ChatGPT。")
+         }
+         guard let result = try await post("/oauth/token",["grant_type":"refresh_token","client_id":client,"refresh_token":refresh]),
+               let access = result["access_token"] as? String, !access.isEmpty,
+-              self.session?.access == old.access else { throw GlideError("Couldn’t renew your sign-in. Try again.") }
++              self.session?.access == old.access else { throw GlideError("无法更新登录信息，请重试。") }
+         try save(result,access:access,accountID:old.accountID,previous:old)
+     }
+     func usage() async -> AccountUsage? {
+@@ -179,7 +179,7 @@ struct SessionVault {
+         if let current = session, let expiry = current.expires, expiry.timeIntervalSinceNow < 90 {
+             try await renew(current)
+         }
+-        guard let current = session else { throw GlideError("Sign in first.") }
++        guard let current = session else { throw GlideError("请先登录。") }
+         var request = URLRequest(url:URL(string:"https://chatgpt.com/realtime/sd")!, timeoutInterval:24)
+         request.httpMethod = "POST"
+         request.setValue("Bearer " + current.access, forHTTPHeaderField:"Authorization")
+@@ -208,7 +208,7 @@ struct SessionVault {
+         Verify the final placement, and never move another icon to make room.
+         """
+         let session: [String:Any] = ["type":"skydive","computer":computer,"context":"""
+-        You control an iPhone in portrait at \(width)x\(height) pixels. Wait for the user's spoken instruction.
++        You control an iPhone with an active display initially at \(width)x\(height) pixels. Use the current screenshot orientation, which can change. Reply in Simplified Chinese unless asked otherwise. Wait for the user's spoken instruction.
+         You start inside Skydive on its listening screen. Do nothing until the user speaks. Never tap Skydive controls.
+         \(launch)
+         \(shortcut)
+@@ -263,7 +263,7 @@ struct SessionVault {
+         try Task.checkCancellation()
+         if (response as? HTTPURLResponse)?.statusCode == 401 {
+             try await renew(current)
+-            guard let renewed = self.session else { throw GlideError("Sign in again.") }
++            guard let renewed = self.session else { throw GlideError("请重新登录。") }
+             request.setValue("Bearer " + renewed.access,forHTTPHeaderField:"Authorization")
+             (data,response) = try await http.data(for:request)
+             try Task.checkCancellation()
+@@ -272,7 +272,7 @@ struct SessionVault {
+         guard status == 200 || status == 201,
+               let json = try JSONSerialization.jsonObject(with:data) as? [String:Any],
+               let transport = json["transport"] as? [String:Any], let answer = transport["sdp"] as? String else {
+-            throw GlideError("Skydive declined the session (HTTP \(status)). Check access and usage limits. The unofficial protocol may have changed.")
++            throw GlideError("会话被拒绝（HTTP \(status)）。请检查权限和用量限制，非官方协议可能有变化。")
+         }
+         return answer
+     }
+diff --git a/Examples/CellUseDemo/GlideHome.swift b/Examples/CellUseDemo/GlideHome.swift
+index b4510ec..d7d1f9e 100644
+--- a/Examples/CellUseDemo/GlideHome.swift
++++ b/Examples/CellUseDemo/GlideHome.swift
+@@ -41,43 +41,43 @@ struct GlideHome: View {
+     private let ink = Color(red:0.09,green:0.16,blue:0.26)
+     private let blue = Color(red:0.14,green:0.35,blue:0.88)
+     private var title: String {
+-        if reconnect != nil { return "Getting ready…" }
++        if reconnect != nil { return "准备中…" }
+         if live.connected {
+             if let issue = live.issue { return issue.title }
+-            if live.paused { return "Paused" }
+-            if live.quietInput { return "No sound detected" }
++            if live.paused { return "已暂停" }
++            if live.quietInput { return "未检测到声音" }
+             if let note = live.note {
+                 switch note.kind {
+-                case .reply: return "Reply"
+-                case .done: return "Done"
+-                case .help: return "Needs help"
+-                case .progress: return "Working"
++                case .reply: return "回复"
++                case .done: return "完成"
++                case .help: return "需要帮助"
++                case .progress: return "处理中"
+                 }
+             }
+-            return live.audioReady ? "Listening" : "Connecting…"
++            return live.audioReady ? "正在听" : "正在连接…"
+         }
+-        if live.active { return "Connecting…" }
+-        if account.busy { return account.code.isEmpty ? "Connecting…" : "Approve on OpenAI" }
+-        if !account.signedIn { return "Talk to your iPhone" }
+-        return canStart ? "Ready to dive?" : "Connect this iPhone"
++        if live.active { return "正在连接…" }
++        if account.busy { return account.code.isEmpty ? "正在连接…" : "在 OpenAI 确认授权" }
++        if !account.signedIn { return "用语音控制 iPhone" }
++        return canStart ? "准备好了吗？" : "连接这台 iPhone"
+     }
+     private var subtitle: String {
+-        if reconnect != nil { return "Keep your iPhone upright while Skydive connects." }
++        if reconnect != nil { return "正在连接，请保持当前屏幕亮起并解锁。" }
+         if let issue = live.issue { return issue.hint }
+         if live.active { return live.quietInput || live.paused ? live.message : live.note?.text ?? live.message }
+         if account.busy {
+-            if account.code.isEmpty { return "Finish signing in with OpenAI." }
+-            return copied ? "Paste the code on OpenAI’s page and approve. Tap Done to return." : "Copy the code and open OpenAI in one tap."
++            if account.code.isEmpty { return "请完成 OpenAI 登录。" }
++            return copied ? "在 OpenAI 页面粘贴验证码并授权，点“完成”返回。" : "一键复制验证码并打开 OpenAI。"
+         }
+-        if !account.signedIn { return "Use your voice to navigate apps." }
+-        return canStart ? "Starting a session shares your screen and microphone with OpenAI." : "Set up screen sharing and touch control."
++        if !account.signedIn { return "用语音操作应用。" }
++        return canStart ? "开始会话后，你的屏幕和麦克风内容将分享给 OpenAI。" : "设置屏幕共享与触控。"
+     }
+     private var actionTitle: String {
+-        if reconnect != nil { return "Cancel" }
+-        if live.active { return "Stop session" }
+-        if account.busy { return "Cancel sign-in" }
+-        if !account.signedIn { return "Connect ChatGPT" }
+-        return canStart ? "Start session" : "Set up phone control"
++        if reconnect != nil { return "取消" }
++        if live.active { return "停止会话" }
++        if account.busy { return "取消登录" }
++        if !account.signedIn { return "连接 ChatGPT" }
++        return canStart ? "开始会话" : "设置手机控制"
+     }
+ 
+     private func handleShortcut() {
+@@ -86,7 +86,7 @@ struct GlideHome: View {
+               !share, !inbox.presented, page == nil else { return }
+         if settings {
+             settings = false
+-            problem = "Settings closed. Tap Start session when you’re ready."
++            problem = "设置已关闭。准备好后点“开始会话”。"
+             return
+         }
+         account.restoreIfNeeded()
+@@ -103,6 +103,7 @@ struct GlideHome: View {
+     private func startSession() {
+         guard reconnect == nil, !live.active, account.signedIn else { return }
+         problem = ""
++        skydive_keyboard_compat(UserDefaults.standard.bool(forKey: "duo.hardware"))
+         let tap = ProcessInfo.processInfo.systemUptime
+         reconnect = Task { @MainActor in
+             defer { reconnect = nil }
+@@ -121,16 +122,16 @@ struct GlideHome: View {
+                 guard !Task.isCancelled else { return }
+                 switch error as? GlideReconnectError {
+                 case .pairing, .choose: setup = true
+-                case .tunnel: problem = "Enable SkyDive in WireGuard and close other local relays using port 51820."
+-                case .network: problem = "Check Wi-Fi and Skydive’s Local Network permission, then try again."
+-                case .busy: problem = "Phone control is busy. Try again in a moment."
++                case .tunnel: problem = "请确认本机控制隧道已启用，并关闭占用 51820 端口的其他本地中继。"
++                case .network: problem = "检查 Wi-Fi 和 Skydive 的本地网络权限后重试。"
++                case .busy: problem = "手机控制正忙，请稍后重试。"
+                 default:
+                     switch model.lastFailure {
+                     case .needsPairing, .corruptPairingRecord, .peerAuthenticationFailed:
+-                        problem = "Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again."
+-                    case .developerModeDisabled: problem = "Turn on Developer Mode in Settings under Privacy & Security."
+-                    case .deviceLocked: problem = "Unlock this iPhone and try again."
+-                    default: problem = "Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."
++                        problem = "无法验证配对。请在设置中打开“手机控制”重新配对。"
++                    case .developerModeDisabled: problem = "在设置的“隐私与安全性”中开启开发者模式。"
++                    case .deviceLocked: problem = "解锁这台 iPhone 后重试。"
++                    default: problem = "无法连接这台 iPhone。请检查 Wi-Fi，再点开始。"
+                     }
+                 }
+             }
+@@ -147,13 +148,13 @@ struct GlideHome: View {
+                         if account.signedIn {
+                             Button { inbox.open() } label: {
+                                 Image(systemName:"bubble.left.and.text.bubble.right").font(.title3).padding(12)
+-                            }.accessibilityLabel("Replies").padding(.top,14).disabled(reconnect != nil)
++                            }.accessibilityLabel("回复记录").padding(.top,14).disabled(reconnect != nil)
+                         }
+                     }
+                     .overlay(alignment:.topTrailing) {
+                         Button { settings = true } label: {
+                             Image(systemName:"gearshape").font(.title3).padding(12)
+-                        }.accessibilityLabel("Settings")
++                        }.accessibilityLabel("设置")
+                         .padding(.top,14).disabled(live.active || account.busy || reconnect != nil)
+                     }
+                 Spacer(minLength:compact ? 12 : 30)
+@@ -174,7 +175,7 @@ struct GlideHome: View {
+                     .font(.body).lineSpacing(3).foregroundStyle(ink.opacity(0.73))
+                     .frame(maxWidth:320).fixedSize(horizontal:false,vertical:true).padding(.top,12)
+                 if live.note != nil && !live.quietInput {
+-                    Button("Read full message") {
++                    Button("查看完整消息") {
+                         if let saved = inbox.items.first, saved.note == live.note { inbox.open(saved.id) }
+                         else { showReply = true }
+                     }
+@@ -188,7 +189,7 @@ struct GlideHome: View {
+                         copied = true
+                         page = ApprovalPage(url:URL(string:"https://auth.openai.com/codex/device")!)
+                     } label: {
+-                        Label("Copy code & open OpenAI",systemImage:"doc.on.doc")
++                        Label("复制验证码并打开 OpenAI",systemImage:"doc.on.doc")
+                     }.buttonStyle(.borderedProminent)
+                 } else if account.busy {
+                     ProgressView().padding(.top,16)
+@@ -197,7 +198,7 @@ struct GlideHome: View {
+                     Button {
+                         if live.paused { live.resumeFromButton(model) } else { live.pause() }
+                     } label: {
+-                        Label(live.needsUnmute ? "Unmute and resume" : live.paused ? "Resume" : "Pause",systemImage:live.paused ? "play.fill" : "pause.fill")
++                        Label(live.needsUnmute ? "取消静音并继续" : live.paused ? "继续" : "暂停",systemImage:live.paused ? "play.fill" : "pause.fill")
+                             .font(.subheadline.weight(.semibold)).padding(.horizontal,20).frame(minHeight:46)
+                             .background(.white.opacity(0.85),in:Capsule())
+                     }.buttonStyle(.plain).padding(.top,22)
+@@ -237,14 +238,14 @@ struct GlideHome: View {
+                 }.buttonStyle(.plain).frame(maxWidth:380)
+                     .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:live.active)
+                 if !account.busy && !account.signedIn {
+-                    Button("Sign in with a code instead") { usingCode = true; authorize = true }
++                    Button("改用验证码登录") { usingCode = true; authorize = true }
+                         .font(.subheadline).padding(.top,16)
+                 }
+                 if live.streaming {
+-                    Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
++                    Label("正在向 OpenAI 分享屏幕和麦克风内容",systemImage:"dot.radiowaves.left.and.right")
+                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
+                 } else if !live.active && account.signedIn && canStart && reconnect == nil {
+-                    Text("Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
++                    Text("随时可以暂停或停止").font(.footnote).foregroundStyle(ink.opacity(0.67))
+                         .padding(.top,18)
+                 }
+                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
+@@ -272,9 +273,9 @@ struct GlideHome: View {
+                     Text(verbatim:live.note?.text ?? "").privacySensitive()
+                         .frame(maxWidth:.infinity,alignment:.leading).padding()
+                 }.navigationTitle("Skydive").navigationBarTitleDisplayMode(.inline)
+-                    .toolbar { Button("Done") { showReply = false } }
++                    .toolbar { Button("完成") { showReply = false } }
+                     .safeAreaInset(edge:.bottom) {
+-                        Button("Stop session",role:.destructive) { live.stop() }.padding()
++                        Button("停止会话",role:.destructive) { live.stop() }.padding()
+                     }
+             }.presentationDetents([.medium,.large])
+         }
+@@ -298,8 +299,8 @@ struct GlideHome: View {
+         }) { browser in
+             ApprovalBrowser(url:browser.url).ignoresSafeArea()
+         }
+-        .alert("Connect ChatGPT?",isPresented:$authorize) {
+-            Button("Continue") {
++        .alert("连接 ChatGPT？",isPresented:$authorize) {
++            Button("继续") {
+                 problem = ""
+                 login = Task {
+                     copied = false
+@@ -310,15 +311,15 @@ struct GlideHome: View {
+                     catch { if !Task.isCancelled { problem = error.localizedDescription } }
+                 }
+             }
+-            Button("Cancel",role:.cancel) {}
++            Button("取消",role:.cancel) {}
+         } message: {
+-            Text("Sign in on OpenAI’s page. You may see Codex access. This client is unofficial and saves your sign-in in this iPhone’s Keychain until you sign out. Your screen and microphone stay off during sign-in.")
++            Text("请在 OpenAI 页面登录，页面可能会请求 Codex 授权。这是非官方客户端，登录凭据将存入本机钥匙串，直至退出登录。登录期间不会共享屏幕或麦克风。")
+         }
+-        .alert("Share screen and microphone?",isPresented:$share) {
+-            Button("Start listening") { shareConsent = true; startSession() }
+-            Button("Cancel",role:.cancel) {}
++        .alert("共享屏幕和麦克风？",isPresented:$share) {
++            Button("开始聆听") { shareConsent = true; startSession() }
++            Button("取消",role:.cancel) {}
+         } message: {
+-            Text("When you tap Start or run the Start Skydive shortcut, your screen and microphone, including visible notifications, will stream to OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
++            Text("点击“开始”或运行“启动 Skydive”快捷指令后，屏幕内容（含可见通知）和麦克风声音将实时传给 OpenAI。返回本页面后仍会共享，直到你点“暂停”或“停止”。")
+         }
+         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
+         .onChange(of:phase) { _, phase in
+@@ -339,18 +340,26 @@ private struct SkydiveSettings: View {
+     @AppStorage("launch.disabled") private var launchDisabled = false
+     @AppStorage("launch.alarmRoutine") private var alarmRoutine = false
+     @State private var checkingPhone = false
++    @AppStorage("duo.hardware") private var useHardware = false
++    @State private var skyPreview: CGImage?
+     @State private var screenCheck = ""
+     @State private var confirmSignOut = false
+ 
+     private func runPhoneCheck() async {
+         defer { checkingPhone = false }
+-        screenCheck = "Checking screen capture…"
++        skyPreview = nil
++        screenCheck = "正在检查截屏…"
+         do {
+             try await model.restorePhone()
+             try Task.checkCancellation()
+-            screenCheck = "Screen capture is working."
++            if let img = model.latestFrame?.image {
++                skyPreview = img
++                screenCheck = "本机截屏 " + String(img.width) + " × " + String(img.height) + "，请核对下方画面。"
++            } else {
++                screenCheck = "没有收到画面，请解锁后重新测试。"
++            }
+         } catch {
+-            screenCheck = "Couldn’t connect. Check Phone control and try again."
++            screenCheck = "连接失败，请检查手机控制后重试。"
+         }
+         if !model.closing && (model.hasSession || model.connecting) { await model.stop() }
+     }
+@@ -366,45 +375,50 @@ private struct SkydiveSettings: View {
+             Form {
+                 Section {
+                     Button { destination = .phone } label: {
+-                        Label("Phone control",systemImage:"iphone")
++                        Label("手机控制",systemImage:"iphone")
+                     }
+                     NavigationLink {
+                         Form {
+-                            Section("Set up the Action Button") {
+-                                Text("1. Open iPhone Settings and choose Action Button.")
+-                                Text("2. Swipe to Shortcut, then tap Choose a Shortcut.")
+-                                Text("3. Search for Start Skydive and select it.")
++                            Section("设置操作按钮") {
++                                Text("1. 在 iPhone 设置中选择“操作按钮”。")
++                                Text("2. 滑到“快捷指令”，轻点“选取快捷指令”。")
++                                Text("3. 搜索并选择“启动 Skydive”。")
+                             }
+                             Section {
+-                                Text("Press and hold the Action Button to open Skydive. Unlock your iPhone if asked.")
+-                                Text("Once set up, this starts sharing your screen and microphone with OpenAI. Your sharing confirmation setting still applies.")
++                                Text("按住操作按钮打开 Skydive。如有提示，请解锁 iPhone。")
++                                Text("设置后，启动时会向 OpenAI 分享屏幕和麦克风内容。共享确认设置仍然有效。")
+                             }
+-                        }.navigationTitle("Action Button")
++                        }.navigationTitle("操作按钮")
+                     } label: {
+-                        Label("Action Button",systemImage:"button.vertical.left.press")
++                        Label("操作按钮",systemImage:"button.vertical.left.press")
+                     }
+                     NavigationLink { MicrophoneCheck() } label: {
+-                        Label("Test microphone",systemImage:"mic")
++                        Label("测试麦克风",systemImage:"mic")
+                     }
+                     Button { destination = .usage } label: {
+-                        Label("Usage & history",systemImage:"chart.bar")
++                        Label("用量与历史记录",systemImage:"chart.bar")
+                     }
+                 }
+                 Section {
+-                    Toggle("Open apps directly",isOn:Binding(get:{ !launchDisabled },set:{ launchDisabled = !$0 }))
+-                    if !launchDisabled { Toggle("Use my alarm shortcut",isOn:$alarmRoutine) }
++                    Toggle("直接打开应用",isOn:Binding(get:{ !launchDisabled },set:{ launchDisabled = !$0 }))
++                    if !launchDisabled { Toggle("使用我的闹钟快捷指令",isOn:$alarmRoutine) }
+                 } footer: {
+                     if alarmRoutine && !launchDisabled {
+-                        Text("Say “Run my alarm shortcut” to run your saved Skydive Alarms shortcut once per session. Only enable this if you trust its actions.")
++                        Text("每次会话可说一次“Run my alarm shortcut”运行已保存的 Skydive Alarms。请仅在信任其操作时开启。")
+                     } else if !launchDisabled {
+-                        Text("Clock, Spotify and Maps can open without Search. The optional alarm routine requires a trusted shortcut named Skydive Alarms.")
++                        Text("时钟、Spotify 和地图可直接打开。闹钟功能需使用名为 Skydive Alarms 的可信快捷指令。")
+                     }
+                 }
++                Section {
++                    Toggle("兼容模式（模拟硬件键盘）", isOn: $useHardware)
++                } footer: {
++                    Text("默认使用屏幕键盘。如果 AI 无法输入，可打开兼容模式后重开会话。输入期间键盘可能暂时收起，按键结束后会断开虚拟键盘。")
++                }
+                 ReplyPreferences()
+                 Section {
+                     Button { checkingPhone = true } label: {
+                         HStack {
+-                            Label("Test phone control",systemImage:"checkmark.circle")
++                            Label("测试手机控制",systemImage:"checkmark.circle")
+                             Spacer()
+                             if checkingPhone { ProgressView() }
+                         }
+@@ -412,19 +426,24 @@ private struct SkydiveSettings: View {
+                     if !screenCheck.isEmpty {
+                         Label(screenCheck,systemImage:"iphone").font(.subheadline)
+                     }
++                    if let snapshot = skyPreview {
++                        Image(decorative: snapshot, scale: 1.0, orientation: .up)
++                            .resizable().scaledToFit().frame(maxHeight: 270)
++                        Button("清除预览") { skyPreview = nil; screenCheck = "" }
++                    }
+                 } footer: {
+-                    Text("Tests screen capture on this iPhone using the local VPN. No ChatGPT session starts.")
++                    Text("测试当前打开的屏幕。预览只放在内存中，测试不会启动 ChatGPT 会话。")
+                 }
+                 if account.signedIn {
+                     if consent {
+                         Section {
+-                            Button("Ask before sharing next time") { consent = false }
++                            Button("下次共享前询问") { consent = false }
+                         } footer: {
+-                            Text("Start session shares your screen and microphone with OpenAI until you pause or stop.")
++                            Text("开始会话后，将与 OpenAI 共享屏幕和麦克风内容，直到暂停或停止。")
+                         }
+                     }
+                     Section {
+-                        Button("Sign out",role:.destructive) { confirmSignOut = true }
++                        Button("退出登录",role:.destructive) { confirmSignOut = true }
+                     }
+                 }
+                 Section {
+@@ -432,29 +451,29 @@ private struct SkydiveSettings: View {
+                     let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
+                     LabeledContent("Skydive",value:"\(version) (build \(build))")
+                 } footer: {
+-                    Text("An unofficial client for personal use.")
++                    Text("供个人使用的非官方客户端。")
+                 }
+             }
+             .disabled(checkingPhone)
+             .interactiveDismissDisabled(checkingPhone)
+             .task(id:checkingPhone) { if checkingPhone { await runPhoneCheck() } }
+-            .navigationTitle("Settings")
+-            .toolbar { Button("Done") { dismiss() }.disabled(checkingPhone) }
++            .navigationTitle("设置")
++            .toolbar { Button("完成") { dismiss() }.disabled(checkingPhone) }
+             .sheet(item:$destination) { item in
+                 switch item {
+                 case .phone: NavigationStack { PhoneSetup(model:model) }
+                 case .usage: RunDetails(diagnostics:diagnostics,account:account)
+                 }
+             }
+-            .confirmationDialog("Sign out of Skydive?",isPresented:$confirmSignOut,titleVisibility:.visible) {
+-                Button("Sign out",role:.destructive) {
++            .confirmationDialog("退出 Skydive？",isPresented:$confirmSignOut,titleVisibility:.visible) {
++                Button("退出登录",role:.destructive) {
+                     do { try account.logout(); consent = false; dismiss() }
+                     catch { logoutError = true }
+                 }
+             }
+-            .alert("Couldn’t sign out",isPresented:$logoutError) {
+-                Button("OK",role:.cancel) {}
+-            } message: { Text("Unlock your iPhone and try again.") }
++            .alert("无法退出登录",isPresented:$logoutError) {
++                Button("好",role:.cancel) {}
++            } message: { Text("请解锁 iPhone 后重试。") }
+         }
+         .multilineTextAlignment(.leading)
+     }
+@@ -471,8 +490,8 @@ private struct RunDetails: View {
+     @State private var confirmDelete = false
+ 
+     private func label(_ index: Int) -> String {
+-        let stamp = history[index].startedAt?.formatted(date:.abbreviated,time:.standard) ?? "Earlier run"
+-        return index == 0 ? "Latest · " + stamp : stamp
++        let stamp = history[index].startedAt?.formatted(date:.abbreviated,time:.standard) ?? "较早记录"
++        return index == 0 ? "最近 · " + stamp : stamp
+     }
+     @Environment(\.dismiss) private var dismiss
+     @State private var failed = false
+@@ -481,118 +500,118 @@ private struct RunDetails: View {
+         NavigationStack {
+             List {
+                 if account.signedIn {
+-                    Section("Account usage") {
++                    Section("账户用量") {
+                         if let usage {
+                             ForEach(usage.windows.indices,id:\.self) { i in
+                                 let window = usage.windows[i]
+                                 VStack(alignment:.leading,spacing:5) {
+-                                    LabeledContent(window.label,value:window.remaining + " left")
++                                    LabeledContent(window.label,value:window.remaining + " 剩余")
+                                     ProgressView(value:100-window.used_percent,total:100)
+-                                    Text("Resets " + Date(timeIntervalSince1970:Double(window.reset_at)).formatted(date:.abbreviated,time:.shortened))
++                                    Text("重置时间 " + Date(timeIntervalSince1970:Double(window.reset_at)).formatted(date:.abbreviated,time:.shortened))
+                                         .font(.caption).foregroundStyle(.secondary)
+                                 }
+                             }
+                         } else if loading { ProgressView() }
+-                        else { Text("Account limits unavailable. Pull down to retry.") }
++                        else { Text("无法获取账户限额，下拉重试。") }
+                     }
+                 }
+                 if history.indices.contains(selected) {
+                     let run = history[selected]
+-                    Section("Session history") {
+-                        Picker("Run",selection:$selected) {
++                    Section("会话历史") {
++                        Picker("运行",selection:$selected) {
+                             ForEach(history.indices,id:\.self) { i in Text(label(i)).tag(i) }
+                         }.pickerStyle(.navigationLink)
+-                        if let build = run.build { LabeledContent("Build",value:build) }
+-                        LabeledContent("Actions delivered",value:String(run.accepted))
+-                        LabeledContent("Commands declined",value:String(run.declined))
++                        if let build = run.build { LabeledContent("构建版本",value:build) }
++                        LabeledContent("已发送操作",value:String(run.accepted))
++                        LabeledContent("已拒绝指令",value:String(run.declined))
+                         let helps = run.actions.filter { $0.notice == .help }
+                         if let last = helps.last {
+                             let resumed = run.actions.contains { $0.atMs > last.atMs && $0.result == .accepted }
+-                            LabeledContent("Help shown",value:String(helps.count))
+-                            LabeledContent("Input after last Help",value:resumed ? "Yes" : "None")
++                            LabeledContent("显示帮助",value:String(helps.count))
++                            LabeledContent("上次帮助后的输入",value:resumed ? "是" : "无")
+                         }
+                         if let last = run.performance?.lastInputMs {
+-                            LabeledContent("Time after last input",value:String(format:"%.1f s",Double(max(0,run.durationMs-last))/1000))
++                            LabeledContent("距上次输入",value:String(format:"%.1f s",Double(max(0,run.durationMs-last))/1000))
+                         }
+                         if let timeouts = run.performance?.navigationTimeouts {
+-                            LabeledContent("Screen update timeouts",value:String(timeouts))
++                            LabeledContent("屏幕更新超时次数",value:String(timeouts))
+                         }
+                     }
+ 
+                     Section {
+-                        LabeledContent("Time sharing",value:"\(run.sharingMs/1000) s")
++                        LabeledContent("共享时长",value:"\(run.sharingMs/1000) s")
+                         if let changes = run.usageChange, !changes.isEmpty {
+                             ForEach(changes.indices,id:\.self) { i in
+                                 let change = changes[i]
+-                                let label = change.seconds == 604800 ? "Weekly" : "\(change.seconds/3600) hour"
+-                                LabeledContent(label,value:change.points == 0 ? "No visible change" : String(format:"%.2f%% used",change.points))
++                                let label = change.seconds == 604800 ? "每周" : "\(change.seconds/3600) hour"
++                                LabeledContent(label,value:change.points == 0 ? "无明显变化" : String(format:"%.2f%% used",change.points))
+                             }
+-                        } else if measuring && selected == 0 { Text("Checking account change…").foregroundStyle(.secondary) }
+-                        else { Text("No comparable usage readings yet.").foregroundStyle(.secondary) }
+-                    } header: { Text("Estimated usage") }
+-                    footer: { Text("Based on account changes during the run. Other sessions, rounding and delayed updates can affect this estimate.") }
++                        } else if measuring && selected == 0 { Text("正在检查账户变化…").foregroundStyle(.secondary) }
++                        else { Text("暂无可比较的用量数据。").foregroundStyle(.secondary) }
++                    } header: { Text("估算用量") }
++                    footer: { Text("根据本次运行期间账户变化估算。其他会话、取整及更新延迟可能影响结果。") }
+ 
+                     if let perf = run.performance {
+                         Section {
+                             if let span = perf.inputSpanMs {
+-                                LabeledContent("First to last input",value:String(format:"%.2f s",Double(span)/1000))
++                                LabeledContent("首次到末次输入",value:String(format:"%.2f s",Double(span)/1000))
+                             }
+                             if let frames = perf.navigationFrames, frames > 0 {
+-                                LabeledContent("Screen update after navigation",value:"\((perf.navigationDelayMs ?? 0)/frames) ms avg")
++                                LabeledContent("导航后屏幕更新",value:"\((perf.navigationDelayMs ?? 0)/frames) ms avg")
+                             }
+                             if let packets = perf.audioPackets {
+-                                LabeledContent("Audio packets sent",value:String(packets))
+-                                LabeledContent("Video packets sent",value:String(perf.videoPackets ?? 0))
++                                LabeledContent("发送音频包",value:String(packets))
++                                LabeledContent("发送视频包",value:String(perf.videoPackets ?? 0))
+                                 if let signal = perf.signalDetected {
+-                                    LabeledContent("WebRTC signal",value:signal ? "Detected" : "Silent")
++                                    LabeledContent("WebRTC 信号",value:signal ? "已检测到" : "静音")
+                                 }
+                                 if let signal = perf.microphoneSignal {
+-                                    LabeledContent("Microphone signal",value:signal ? "Detected" : "Silent")
++                                    LabeledContent("麦克风信号",value:signal ? "已检测到" : "静音")
+                                 }
+                                 if let count = perf.audioRestarts {
+-                                    LabeledContent("Microphone retries",value:String(count))
++                                    LabeledContent("麦克风重试次数",value:String(count))
+                                 }
+                             }
+                             if let taps = perf.tapFrames, taps > 0 {
+-                                LabeledContent("Screen update after tap",value:"\((perf.tapDelayMs ?? 0)/taps) ms avg")
++                                LabeledContent("点击后屏幕更新",value:"\((perf.tapDelayMs ?? 0)/taps) ms avg")
+                             }
+                             if let moving = perf.movingFrames {
+-                                LabeledContent("Moving frames held back",value:String(moving))
++                                LabeledContent("暂缓发送的动态帧",value:String(moving))
+                             }
+                             if let hits = perf.settleLimitHits {
+-                                LabeledContent("Scroll waits reaching 2 seconds",value:String(hits))
++                                LabeledContent("滚动等待达两秒",value:String(hits))
+                             }
+-                            LabeledContent("Stale commands blocked",value:String(run.actions.filter { $0.result == .oldView }.count))
+-                            LabeledContent("Command batches",value:String(perf.batches))
+-                            LabeledContent("Waiting for frames",value:"\(perf.frameWaitMs) ms")
+-                            LabeledContent("Wait commands",value:String(format:"%.2f s",Double(perf.sleepMs)/1000))
+-                            LabeledContent("Average frame processing",value:"\(perf.renderMs/max(1,perf.rendered)) ms")
+-                            LabeledContent("Duplicate frames skipped",value:String(perf.skipped))
+-                        } header: { Text("Performance") }
+-                        footer: { Text("Frame processing includes resizing and duplicate checks. Input timing excludes startup and the final voice reply.") }
++                            LabeledContent("已拦截过期指令",value:String(run.actions.filter { $0.result == .oldView }.count))
++                            LabeledContent("指令批次",value:String(perf.batches))
++                            LabeledContent("等待画面",value:"\(perf.frameWaitMs) ms")
++                            LabeledContent("等待指令",value:String(format:"%.2f s",Double(perf.sleepMs)/1000))
++                            LabeledContent("平均帧处理时间",value:"\(perf.renderMs/max(1,perf.rendered)) ms")
++                            LabeledContent("跳过重复帧",value:String(perf.skipped))
++                        } header: { Text("性能") }
++                        footer: { Text("帧处理包括缩放与重复检查。输入计时不含启动及最后的语音回复。") }
+                     }
+-                    Section("Session") {
+-                        LabeledContent("End reason",value:run.end?.rawValue ?? "Incomplete report")
++                    Section("会话") {
++                        LabeledContent("结束原因",value:run.end?.rawValue ?? "报告不完整")
+                         if let code = run.serviceCode {
+-                            LabeledContent("Service error",value:code)
++                            LabeledContent("服务错误",value:code)
+                             if let matched = run.errorReferencesLastReply {
+-                                LabeledContent("Error references last reply",value:matched ? "Yes" : "No")
++                                LabeledContent("错误涉及上一条回复",value:matched ? "是" : "否")
+                             }
+                             if let ms = run.errorAfterReplyMs {
+-                                LabeledContent(ms < 0 ? "Error before reply" : "Error after reply",value:"\(abs(ms)) ms")
++                                LabeledContent(ms < 0 ? "回复前错误" : "回复后错误",value:"\(abs(ms)) ms")
+                             }
+-                            if let ms = run.errorQueueMs { LabeledContent("Error queued",value:"\(ms) ms") }
++                            if let ms = run.errorQueueMs { LabeledContent("错误已排队",value:"\(ms) ms") }
+                         }
+-                        LabeledContent("Duration",value:"\(run.durationMs/1000) s")
+-                        if let ms = run.phoneSetupMs { LabeledContent("Phone setup",value:"\(ms) ms") }
+-                        if let ms = run.firstSoundMs { LabeledContent("Start to first sound",value:"\(ms) ms") }
+-                        if let ms = run.connectionMs { LabeledContent("Live connection",value:"\(ms) ms") }
+-                        LabeledContent("Audio interruptions",value:String(run.interruptions))
+-                        LabeledContent("Screen frames per second",value:String(format:"%.1f",run.fps))
+-                        LabeledContent("Average frame age",value:"\(run.meanFrameAgeMs) ms")
+-                        LabeledContent("Control stalls",value:String(run.stalls))
++                        LabeledContent("持续时间",value:"\(run.durationMs/1000) s")
++                        if let ms = run.phoneSetupMs { LabeledContent("手机设置",value:"\(ms) ms") }
++                        if let ms = run.firstSoundMs { LabeledContent("启动到首次出声",value:"\(ms) ms") }
++                        if let ms = run.connectionMs { LabeledContent("实时连接",value:"\(ms) ms") }
++                        LabeledContent("音频中断",value:String(run.interruptions))
++                        LabeledContent("屏幕帧率",value:String(format:"%.1f",run.fps))
++                        LabeledContent("平均帧延迟",value:"\(run.meanFrameAgeMs) ms")
++                        LabeledContent("控制卡顿",value:String(run.stalls))
+                     }
+-                    Section("Timeline · newest first") {
++                    Section("时间线 · 最新在前") {
+                         if run.omitted > 0 { Text("\(run.omitted) earlier events omitted") }
+                         ForEach(run.actions.indices.reversed(),id:\.self) { i in
+                             let action = run.actions[i]
+@@ -600,21 +619,21 @@ private struct RunDetails: View {
+                         }
+                     }
+                     Section {
+-                        Button("Delete history",role:.destructive) { confirmDelete = true }
+-                            .confirmationDialog("Delete all local session reports?",isPresented:$confirmDelete,titleVisibility:.visible) {
+-                                Button("Delete all reports",role:.destructive) {
++                        Button("删除历史记录",role:.destructive) { confirmDelete = true }
++                            .confirmationDialog("删除本机所有会话报告？",isPresented:$confirmDelete,titleVisibility:.visible) {
++                                Button("删除全部报告",role:.destructive) {
+                                     do { try diagnostics.delete(); dismiss() } catch { failed = true }
+                                 }
+                             }
+-                        if failed { Text("Couldn’t delete the report.") }
++                        if failed { Text("无法删除报告。") }
+                     } footer: {
+-                        Text("The last 20 runs stay on this iPhone. Reports contain timing and action categories, never screenshots, audio, typed text or replies.")
++                        Text("本机保留最近 20 次记录，仅包含时间及操作类别，不含截图、音频、输入文字或回复。")
+                     }
+                 } else {
+-                    Text("No report yet. Your next live session will save a report here.")
++                    Text("暂无报告。下次实时会话后将在这里保存报告。")
+                 }
+             }
+-            .navigationTitle("Usage & history")
++            .navigationTitle("用量与历史记录")
+             .task {
+                 history = diagnostics.history()
+                 usage = await account.usage()
+@@ -624,7 +643,7 @@ private struct RunDetails: View {
+                 measuring = false
+             }
+             .refreshable { usage = await account.usage() }
+-            .toolbar { Button("Done") { dismiss() } }
++            .toolbar { Button("完成") { dismiss() } }
+         }
+     }
+ }
+@@ -644,11 +663,11 @@ private struct RunEventRow: View {
+                 Text("\(action.result.rawValue) · \(action.durationMs) ms")
+                 if let link = action.link { Text(link.label) }
+                 if let pickup = action.pickupMs, let service = action.serviceMs {
+-                    Text("Pickup \(pickup) ms · App service \(service) ms")
++                    Text("取用 \(pickup) 毫秒 · 应用服务 \(service) 毫秒")
+                 }
+-                if let ms = action.screenMs { Text("Screen updated in \(ms) ms") }
+-                if action.timedOut == true { Text("Screen update timed out").foregroundStyle(.orange) }
+-                if let delay = action.queueMs, delay > 0 { Text("Queued for \(delay) ms") }
++                if let ms = action.screenMs { Text("屏幕更新耗时 \(ms) 毫秒") }
++                if action.timedOut == true { Text("屏幕更新超时").foregroundStyle(.orange) }
++                if let delay = action.queueMs, delay > 0 { Text("排队 \(delay) 毫秒") }
+             }
+         }.font(.caption).foregroundStyle(.secondary)
+     }
+diff --git a/Examples/CellUseDemo/GlideLive.swift b/Examples/CellUseDemo/GlideLive.swift
+index eec9f35..ba3a8d1 100644
+--- a/Examples/CellUseDemo/GlideLive.swift
++++ b/Examples/CellUseDemo/GlideLive.swift
+@@ -126,7 +126,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+ 
+     private func deliverFallbackNotification(_ preview: SessionNote, hidden: Bool) {
+         let title = SessionActivity.alertTitle(for:preview.kind,hidden:hidden)
+-        let body = hidden ? "Open Skydive to read the reply." : preview.text
++        let body = hidden ? "打开 Skydive 阅读回复。" : preview.text
+         Task {
+             let center = UNUserNotificationCenter.current()
+             let settings = await center.notificationSettings()
+@@ -231,7 +231,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         guard paused else { return }
+         if needsUnmute {
+             do { try AVAudioApplication.shared.setInputMuted(false) }
+-            catch { message = "Couldn’t unmute Skydive."; return }
++            catch { message = "无法取消静音。"; return }
+         }
+         resume(model)
+     }
+@@ -278,7 +278,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         audioMonitor?.cancel()
+         audioReady = false
+         quietInput = false
+-        message = "Starting the microphone…"
++        message = "正在启动麦克风…"
+         guard let pc = peer else { return }
+         audioMonitor = Task {
+             var health = AudioHealth(now:ProcessInfo.processInfo.systemUptime)
+@@ -300,7 +300,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     pause()
+                     issue = .muted
+                     needsUnmute = true
+-                    message = "Skydive’s microphone is muted."
++                    message = "麦克风已静音。"
+                     return
+                 }
+                 diagnostics.media(audio:counters.audioPackets,video:counters.videoPackets,
+@@ -316,22 +316,22 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                         audioReady = true
+                         if note == nil { activity.update(.sharing) }
+                         quietInput = false
+-                        message = "What would you like to do?"
++                        message = "你想让我做什么？"
+                     }
+                 case .quiet:
+                     if !quietInput {
+                         audioReady = false
+                         quietInput = true
+-                        message = "Try Voice Memos with Skydive closed. If that’s silent too, restart your iPhone."
++                        message = "关闭 Skydive 后试试语音备忘录。如果也没有声音，请重启 iPhone。"
+                     }
+                 case .noVideo:
+-                    stop("Your screen wasn’t sending. Start a new session to retry.", .connectionFailed)
++                    stop("屏幕传输中断，请新建会话重试。", .connectionFailed)
+                     return
+                 case .restart:
+                     audioReady = false
+                     quietInput = false
+                     diagnostics.restartedAudio()
+-                    message = "Reconnecting the microphone…"
++                    message = "正在重新连接麦克风…"
+                     microphone?.isEnabled = false
+                     capture?.stopCapture()
+                     do {
+@@ -359,7 +359,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+     }
+ 
+     private func audioFailed() {
+-        stop("The microphone stopped sending audio. Start a new session to retry.", .connectionFailed)
++        stop("麦克风停止传输，请新建会话重试。", .connectionFailed)
+     }
+ 
+     func pause() {
+@@ -381,7 +381,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         clearNotes()
+         issue = nil
+         activity.update(.paused)
+-        message = "Your screen and microphone are off."
++        message = "已停止共享屏幕和麦克风。"
+     }
+ 
+     func background(_ value: Bool) {
+@@ -390,7 +390,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         leftApp = value
+         activity.setBackgrounded(value)
+         guard connected else {
+-            if value { stop("Stay in Skydive while the session connects.", .setupInterrupted) }
++            if value { stop("连接会话时请停留在 Skydive。", .setupInterrupted) }
+             return
+         }
+         transition = UUID()
+@@ -400,7 +400,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         if armed { shareAfter = Date().addingTimeInterval(0.25) }
+     }
+ 
+-    func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped) {
++    func stop(_ reason: String = "会话已结束。", _ end: GlideReport.End = .stopped) {
+         guard active else { return }
+         launcher.cancelLaunch()
+         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
+@@ -452,9 +452,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+     func start(_ model: ProbeModel, _ account: GlideAccount, meter: Task<AccountUsage?,Never>, tappedAt: Double) {
+         guard !active, model.readyToStream, let session = model.session,
+               let geometry = model.latestFrame?.glideGeometry else {
+-            message = "Skydive couldn’t read your screen."; return
++            message = "无法读取当前屏幕。"; return
+         }
+-        active = true; message = "Connecting…"; device = session
++        active = true; message = "正在连接…"; device = session
+         frameModel = model
+         origin = ProcessInfo.processInfo.systemUptime
+         failedInputs = 0; frameTime = .distantPast; lastAction = .distantPast
+@@ -485,7 +485,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         }
+         run = Task {
+             do {
+-                guard await AVAudioApplication.requestRecordPermission() else { throw GlideError("Allow microphone access in Settings.") }
++                guard await AVAudioApplication.requestRecordPermission() else { throw GlideError("请在设置中允许访问麦克风。") }
+                 try Task.checkCancellation()
+                 try await connect(model,account)
+             } catch { if generation == id { stop(error.localizedDescription, failure) } }
+@@ -513,7 +513,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         callFactory = factory
+         let constraints = RTCMediaConstraints(mandatoryConstraints:nil,optionalConstraints:nil)
+         guard let pc = factory.peerConnection(with:config,constraints:constraints,delegate:nil) else {
+-            throw GlideError("WebRTC could not start.")
++            throw GlideError("WebRTC 启动失败。")
+         }
+         peer = pc
+         let mic = factory.audioTrack(withTrackId:"mic")
+@@ -524,8 +524,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         send.direction = .sendOnly
+         mic.isEnabled = false
+         microphone = mic
+-        guard pc.add(mic,streamIds:["glide"]) != nil else { throw GlideError("Microphone track unavailable.") }
+-        guard let screen = pc.addTransceiver(with:video,init:send) else { throw GlideError("Screen track unavailable.") }
++        guard pc.add(mic,streamIds:["glide"]) != nil else { throw GlideError("麦克风音轨不可用。") }
++        guard let screen = pc.addTransceiver(with:video,init:send) else { throw GlideError("屏幕视频不可用。") }
+         let dc = RTCDataChannelConfiguration()
+         dc.isNegotiated = true; dc.channelId = 0; dc.isOrdered = true
+         guard let data = pc.dataChannel(forLabel:"",configuration:dc) else { throw GlideError("No command channel.") }
+@@ -541,7 +541,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
+         for _ in 0..<750 where data.readyState != .open { try await Task.sleep(for:.milliseconds(20)) }
+         try Task.checkCancellation()
+-        guard data.readyState == .open else { throw GlideError("Could not open Skydive’s command channel.") }
++        guard data.readyState == .open else { throw GlideError("无法打开指令通道。") }
+         let parameters = screen.sender.parameters
+         parameters.degradationPreference = NSNumber(value:RTCDegradationPreference.maintainResolution.rawValue)
+         screen.sender.parameters = parameters
+@@ -606,7 +606,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                                  leftApp == model.backgrounded && (frame == nil || frame.map(valid) == false))
+                 switch state {
+                 case .disconnected:
+-                    stop(data.readyState == .open ? "Phone control disconnected." : "Live channel closed.",
++                    stop(data.readyState == .open ? "手机控制已断开。" : "实时通道已关闭。",
+                          data.readyState == .open ? .phoneDisconnected : .channelClosed)
+                     return
+                 case .paused:
+@@ -682,7 +682,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+             try await receive(bytes.data,model,arrival:bytes.arrival)
+         }
+         try Task.checkCancellation()
+-        stop("Channel closed.", .channelClosed)
++        stop("通道已关闭。", .channelClosed)
+     }
+ 
+     private func receiveFastFeedback(_ feedback: FastFeedback, arrival: Double) {
+@@ -741,12 +741,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     let buffer = RTCDataBuffer(data:try JSONSerialization.data(withJSONObject:reply),isBinary:false)
+                     let sent = ProcessInfo.processInfo.systemUptime
+                     guard channel?.sendData(buffer) == true else {
+-                        stop("Could not acknowledge command.", .replyFailed)
++                        stop("未能确认指令。", .replyFailed)
+                         return
+                     }
+                     diagnostics.sentReply(id:replyID,at:sent)
+                 } catch {
+-                    stop("Could not acknowledge command.", .replyFailed)
++                    stop("未能确认指令。", .replyFailed)
+                 }
+             }
+         }
+@@ -778,15 +778,15 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         switch event["type"] as? String {
+         case "computer.safety.started": cancelContact(); checking = true; return
+         case "computer.safety.finished":
+-            guard event["outcome"] as? String != "blocked" else { failure = .safetyBlocked; throw GlideError("OpenAI blocked the action.") }
++            guard event["outcome"] as? String != "blocked" else { failure = .safetyBlocked; throw GlideError("OpenAI 已阻止该操作。") }
+             checking = false; return
+         case "error":
+             diagnostics.serviceError(event,arrival:arrival)
+             failure = .serviceError
+-            throw GlideError("The service returned an error. Check the last action before starting again.")
++            throw GlideError("服务返回错误。请先检查上一步，再重新启动。")
+         case "session.closed":
+             failure = .serviceEnded
+-            throw GlideError("Skydive ended the session.")
++            throw GlideError("Skydive 已结束会话。")
+         case "computer.commands": diagnostics.batch()
+         default: return
+         }
+@@ -803,7 +803,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         for (index,item) in updates.enumerated() {
+             try Task.checkCancellation()
+             guard let id = item["command_id"] as? String, !id.isEmpty,
+-                  let body = item["command"] as? [String:Any] else { throw GlideError("Invalid command.") }
++                  let body = item["command"] as? [String:Any] else { throw GlideError("指令无效。") }
+             if let result = receipts[id] { results.append(result); continue }
+             let kind = body["type"] as? String
+             if kind != "computer.ink" { flushReply() }
+@@ -845,10 +845,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+             if kind == "computer.confirm" {
+                 diagnostics.record(actionKind,.ended,since:began)
+                 failure = .confirmation
+-                throw GlideError("Stopped for a request requiring confirmation.") }
++                throw GlideError("遇到需确认的请求，已停止。") }
+             if kind == "computer.hangup" {
+                 diagnostics.record(actionKind,.ended,since:began)
+-                stop("Voice assistant ended the call.", .hangup); return
++                stop("语音助手已结束通话。", .hangup); return
+             }
+             var linkPath: GlideReport.LinkPath?
+             var pickupMs: Int?
+@@ -865,10 +865,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+             do {
+                 let current = transition
+                 guard streaming, leftApp == model.backgrounded,
+-                      launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
++                      launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("已暂停控制屏幕。") }
+                 guard arrival >= inputSince, feedback.accepts(arrival:arrival,kind:kind) else {
+                     issue = .oldView
+-                    throw GlideError("Waiting for a command based on the new screen.")
++                    throw GlideError("等待基于新画面的指令。")
+                 }
+                 // The server can batch a tap and subsequent typing. Give the next
+                 // frame time to arrive instead of rejecting all but the first input.
+@@ -880,7 +880,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                 issue = transition != current ? .screenChanged : (!model.inputReady ? .inputUnavailable : .frameTimeout)
+                 guard transition == current, streaming, leftApp == model.backgrounded,
+                       frameTime > max(lastAction,shareAfter), let geometry = screenGeometry,
+-                      model.latestFrame.map(valid) == true else { throw GlideError("Screen changed.") }
++                      model.latestFrame.map(valid) == true else { throw GlideError("画面已改变。") }
+                 issue = actionKind == .unknown ? .unsupported : .invalidAction
+                 let verticalDrag = cursor.isVerticalDrag
+                 if kind == "computer.wait" || kind == "computer.sleep" {
+@@ -892,7 +892,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     issue = checking ? .safetyCheck : .inputUnavailable
+                     guard !checking, leftApp, model.backgrounded, let device, model.inputReady,
+                           model.session?.id == device.id, model.latestFrame.map(valid) == true else {
+-                        throw GlideError("Touch unavailable.")
++                        throw GlideError("触控不可用。")
+                     }
+                     issue = .deliveryFailed
+                     if !touching {
+@@ -905,7 +905,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     if kind == "computer.release", lastMovement > 0, longPress || verticalDrag {
+                         let remaining = (longPress ? 0.16 : 0.12) - (began-lastMovement)
+                         if remaining > 0 { try await Task.sleep(for:.seconds(remaining)) }
+-                        guard transition == current, touching else { throw GlideError("Drag cancelled.") }
++                        guard transition == current, touching else { throw GlideError("已取消拖动。") }
+                     }
+                     touching = true
+                     resetTouchTimeout()
+@@ -919,12 +919,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                         try Task.checkCancellation()
+                         guard transition == current, streaming, leftApp, model.backgrounded, model.inputReady,
+                               model.session?.id == device.id, model.latestFrame.map(valid) == true else {
+-                            throw GlideError("Touch interrupted.")
++                            throw GlideError("触控中断。")
+                         }
+                         try await device.command(geometry.command(for:event))
+                     }
+                     try Task.checkCancellation()
+-                    guard transition == current else { throw GlideError("Touch interrupted.") }
++                    guard transition == current else { throw GlideError("触控中断。") }
+                     inputs += 1
+                     if kind == "computer.move" { lastMovement = ProcessInfo.processInfo.systemUptime }
+                     if kind == "computer.release" {
+@@ -941,7 +941,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                           Date().timeIntervalSince(frameTime) < 1.5,
+                           launch.permitted(disabled:UserDefaults.standard.bool(forKey:"launch.disabled"),
+                               routineEnabled:UserDefaults.standard.bool(forKey:"launch.alarmRoutine"),
+-                              outside:leftApp,attempted:failedLaunches) else { throw GlideError("Launch unavailable.") }
++                              outside:leftApp,attempted:failedLaunches) else { throw GlideError("无法启动。") }
+                     // An open callback acknowledges the handoff only. Require a fresh
+                     // view before accepting another command, even across scene changes.
+                     let sessionID = generation
+@@ -952,10 +952,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     pickupMs = launcher.pickupMs
+                     serviceMs = launcher.serviceMs
+                     try Task.checkCancellation()
+-                    guard sessionID == generation, streaming else { throw GlideError("Session changed.") }
++                    guard sessionID == generation, streaming else { throw GlideError("会话已变更。") }
+                     if path.blocksRepeat || launch == .routine { failedLaunches.insert(launch) }
+                     issue = .deliveryFailed
+-                    guard opened || path.needsVerification else { throw GlideError("Use visual navigation.") }
++                    guard opened || path.needsVerification else { throw GlideError("请按屏幕内容操作。") }
+                     // A timed-out request may still have foregrounded the app.
+                     // Keep the navigation fence until a post-launch image is sent.
+                     if opened { inputs += 1 }
+@@ -974,7 +974,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     guard !checking, let device, model.session?.id == device.id, model.inputReady,
+                           frameTime > lastAction,
+                           Date().timeIntervalSince(frameTime) < 1.5, model.latestFrame.map(valid) == true
+-                    else { throw GlideError("Home unavailable.") }
++                    else { throw GlideError("主屏幕不可用。") }
+                     issue = .deliveryFailed
+                     try await device.command(.buttonTap(.home))
+                     try Task.checkCancellation()
+@@ -986,7 +986,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     cursor = GlideCursor(width:cursor.width,height:cursor.height)
+                 } else if let action = try cursor.decode(body) {
+                     issue = checking ? .safetyCheck : .inputUnavailable
+-                    guard !checking, let device, frameTime > lastAction else { throw GlideError("Input unavailable.") }
++                    guard !checking, let device, frameTime > lastAction else { throw GlideError("输入不可用。") }
+                     if case let .tap(x,y) = action { tapped = true; tapPoint = CGPoint(x:x,y:y) }
+                     issue = .deliveryFailed
+                     if case let .swipe(x,y,endX,endY,_) = action {
+@@ -1025,7 +1025,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                 }
+                 if (navigated || tapped) && streaming {
+                     if note == nil {
+-                        display(SessionNote(.progress,verticalScroll ? "Scrolling…" : "Checking the screen…"))
++                        display(SessionNote(.progress,verticalScroll ? "正在滚动…" : "正在检查屏幕…"))
+                     }
+                     feedback.began(at:lastAction,vertical:verticalScroll,tap:tapped,target:tapPoint)
+                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
+@@ -1037,7 +1037,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     }
+                     if feedback.pending != nil && streaming {
+                         diagnostics.navigationTimeout()
+-                        display(SessionNote(.help,"Waiting for the screen to settle."))
++                        display(SessionNote(.help,"正在等待画面稳定。"))
+                     }
+                 }
+             } catch {
+@@ -1052,9 +1052,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                 diagnostics.record(actionKind,issue,since:began,arrival:arrival,scroll:scrollStep,link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
+                 if launch == nil && streaming && arrival >= acceptingNotesSince && !checking {
+                     switch issue {
+-                    case .unsupported, .invalidAction: display(SessionNote(.help,"I can’t perform that action on this iPhone."))
+-                    case .deliveryFailed, .inputUnavailable: display(SessionNote(.help,"I couldn’t control this screen. Try again."))
+-                    case .frameTimeout: display(SessionNote(.help,"I couldn’t see an updated screen."))
++                    case .unsupported, .invalidAction: display(SessionNote(.help,"无法在这台 iPhone 上执行该操作。"))
++                    case .deliveryFailed, .inputUnavailable: display(SessionNote(.help,"无法控制当前画面，请重试。"))
++                    case .frameTimeout: display(SessionNote(.help,"没有看到更新的画面。"))
+                     default: break
+                     }
+                 }
+@@ -1073,7 +1073,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+             let reply: [String:Any] = ["type":"computer.command.results","event_id":replyID,"results":results,"held_modifiers":[String]()]
+             let buffer = RTCDataBuffer(data:try JSONSerialization.data(withJSONObject:reply),isBinary:false)
+             let sent = ProcessInfo.processInfo.systemUptime
+-            guard channel?.sendData(buffer) == true else { throw GlideError("Could not acknowledge command.") }
++            guard channel?.sendData(buffer) == true else { throw GlideError("未能确认指令。") }
+             diagnostics.sentReply(id:replyID,at:sent)
+ 
+         }
+diff --git a/Examples/CellUseDemo/MicrophoneCheck.swift b/Examples/CellUseDemo/MicrophoneCheck.swift
+index 6674b50..2ed7ab0 100644
+--- a/Examples/CellUseDemo/MicrophoneCheck.swift
++++ b/Examples/CellUseDemo/MicrophoneCheck.swift
+@@ -23,24 +23,24 @@ struct MicrophoneCheck: View {
+     @Environment(\.scenePhase) private var phase
+     @State private var running = false
+     @State private var muted = false
+-    @State private var result = "Say a few words during the five-second test."
++    @State private var result = "请在五秒内说几句话。"
+     @State private var peak: Float = 0
+     var body: some View {
+         VStack(spacing:24) {
+             Image(systemName:running ? "waveform" : "mic").font(.system(size:52)).foregroundStyle(.blue)
+             Text(result).font(.title3.weight(.medium)).multilineTextAlignment(.center)
+-            ProgressView(value:min(1,peak * 8)).accessibilityLabel("Peak microphone level")
+-            Button(muted ? "Unmute and test" : running ? "Stop test" : "Test microphone") {
++            ProgressView(value:min(1,peak * 8)).accessibilityLabel("麦克风峰值")
++            Button(muted ? "取消静音并测试" : running ? "停止测试" : "测试麦克风") {
+                 if muted {
+                     do { try AVAudioApplication.shared.setInputMuted(false); muted = false }
+-                    catch { result = "Couldn’t unmute this app."; return }
++                    catch { result = "无法取消静音。"; return }
+                 }
+                 running.toggle()
+             }.buttonStyle(.borderedProminent)
+-            Text("Only on this iPhone. No audio is saved or sent. Other audio may pause.")
++            Text("仅在本机测试，不保存或发送音频。其他音频可能暂停。")
+                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+         }
+-        .padding(32).navigationTitle("Microphone")
++        .padding(32).navigationTitle("麦克风")
+         .onChange(of:phase) { _, next in if next == .background { running = false } }
+         .task(id:running) { if running { await check() } }
+     }
+@@ -49,11 +49,11 @@ struct MicrophoneCheck: View {
+         defer { running = false }
+         peak = 0
+         guard await AVAudioApplication.requestRecordPermission() else {
+-            result = "Allow microphone access for Skydive in Settings."; return
++            result = "请在设置中允许 Skydive 使用麦克风。"; return
+         }
+         guard !Task.isCancelled, phase == .active else { return }
+         muted = AVAudioApplication.shared.isInputMuted
+-        guard !muted else { result = "Skydive’s microphone is muted."; return }
++        guard !muted else { result = "麦克风已静音。"; return }
+         let engine = AVAudioEngine()
+         let session = AVAudioSession.sharedInstance()
+         defer {
+@@ -66,13 +66,13 @@ struct MicrophoneCheck: View {
+             let node = engine.inputNode
+             let format = node.outputFormat(forBus:0)
+             guard format.sampleRate > 0, format.channelCount > 0 else {
+-                result = "No microphone available."; return
++                result = "没有可用的麦克风。"; return
+             }
+             let (levels, sink) = AsyncStream<Float>.makeStream(bufferingPolicy:.bufferingNewest(1))
+             node.installTap(onBus:0,bufferSize:2048,format:format,block:Self.meter(sink))
+             defer { node.removeTap(onBus:0); sink.finish() }
+             try engine.start()
+-            result = "Speak now…"
++            result = "请说话…"
+             let timeout = Task {
+                 try await Task.sleep(for:.seconds(5))
+                 sink.finish()
+@@ -83,10 +83,10 @@ struct MicrophoneCheck: View {
+                 received = true
+                 peak = max(peak,level)
+             }
+-            if Task.isCancelled { result = "Test stopped." }
+-            else if !received { result = "The microphone didn’t start." }
+-            else { result = peak > 3.0/32768 ? "Sound detected" : "The iPhone returned silence." }
+-        } catch { result = "Couldn’t start the mic. \(error.localizedDescription)" }
++            if Task.isCancelled { result = "测试已停止。" }
++            else if !received { result = "麦克风未启动。" }
++            else { result = peak > 3.0/32768 ? "检测到声音" : "没有检测到声音。" }
++        } catch { result = "麦克风启动失败。\(error.localizedDescription)" }
+     }
+ 
+     nonisolated private static func meter(_ sink: AsyncStream<Float>.Continuation) -> AVAudioNodeTapBlock {
+diff --git a/Examples/CellUseDemo/PhoneSetup.swift b/Examples/CellUseDemo/PhoneSetup.swift
+index 49d807e..d643a4c 100644
+--- a/Examples/CellUseDemo/PhoneSetup.swift
++++ b/Examples/CellUseDemo/PhoneSetup.swift
+@@ -29,26 +29,26 @@ struct PhoneSetup: View {
+     private var busy: Bool { [.starting,.pairing,.finding].contains(stage) }
+     private var title: String {
+         switch stage {
+-        case .welcome: returning ? "Reconnect your iPhone" : "Give Skydive control"
+-        case .starting: "Setting up Skydive"
+-        case .pair: "Pair this iPhone"
+-        case .pairing: model.pairingCode != nil ? "Your pairing code" : "Preparing your code"
+-        case .choose: "Which iPhone is this?"
+-        case .finding: "Checking your iPhone"
+-        case .ready: "You’re all set"
+-        case .failed: "Let’s try again"
++        case .welcome: returning ? "重新连接 iPhone" : "允许 Skydive 控制手机"
++        case .starting: "正在设置 Skydive"
++        case .pair: "配对这台 iPhone"
++        case .pairing: model.pairingCode != nil ? "你的配对码" : "正在生成配对码"
++        case .choose: "这是哪台 iPhone？"
++        case .finding: "正在检查 iPhone"
++        case .ready: "设置完成"
++        case .failed: "请重试"
+         }
+     }
+     private var detail: String {
+         switch stage {
+-        case .welcome: return returning ? "Skydive will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "Skydive needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
+-        case .starting: return "Allow the requests from iOS. You may need to enter your iPhone passcode."
+-        case .pair: return "You’ll make a quick visit to Settings. Read the steps first so you know where to go."
++        case .welcome: return returning ? "将使用已保存的配对。请保持 iPhone 解锁并开启 Wi-Fi。" : "Skydive 需要通过本地连接查看屏幕并代你点击。你可以决定何时向 OpenAI 共享。"
++        case .starting: return "请允许 iOS 的请求，可能需要输入锁屏密码。"
++        case .pair: return "稍后需要打开系统设置，请先阅读步骤。"
+         case .pairing:
+-            return model.pairingCode == nil ? "Stay here until your six-digit code appears." : "Remember these digits before you switch to Settings. Only enter them on this iPhone."
+-        case .choose: return "Choose only the iPhone you’re holding."
+-        case .finding: return "Keep Wi-Fi on. Skydive is checking the screen and touch controls."
+-        case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
++            return model.pairingCode == nil ? "请留在此页，等待六位配对码出现。" : "切换到设置前记住这六位数字。仅在本机输入。"
++        case .choose: return "只选择手中的这台 iPhone。"
++        case .finding: return "请保持 Wi-Fi 开启，正在检查屏幕和触控。"
++        case .ready: return "手机已连接。只有开始实时会话后才会向 OpenAI 共享屏幕。"
+         case .failed: return issue
+         }
+     }
+@@ -70,7 +70,7 @@ struct PhoneSetup: View {
+                         ForEach(1...3,id:\.self) { i in
+                             Capsule().fill(i <= stage.progress ? Color.blue : Color.blue.opacity(0.14)).frame(height:5)
+                         }
+-                    }.frame(width:116).accessibilityLabel("Step \(stage.progress) of 3")
++                    }.frame(width:116).accessibilityLabel("第 \(stage.progress) 步，共 3 步")
+                 }
+                 Image(systemName:symbol).font(.system(size:36,weight:.medium))
+                     .foregroundStyle(.white).frame(width:86,height:86)
+@@ -91,10 +91,10 @@ struct PhoneSetup: View {
+                     .padding(.horizontal,24).padding(.vertical,12)
+             }
+         }
+-        .navigationTitle("Phone setup").navigationBarTitleDisplayMode(.inline)
++        .navigationTitle("手机设置").navigationBarTitleDisplayMode(.inline)
+         .toolbar {
+             ToolbarItem(placement:.cancellationAction) {
+-                Button(busy || stage == .choose ? "Cancel" : "Close") {
++                Button(busy || stage == .choose ? "取消" : "关闭") {
+                     if busy || stage == .choose { disconnect() }
+                     dismiss()
+                 }
+@@ -103,15 +103,15 @@ struct PhoneSetup: View {
+                 ToolbarItem(placement:.primaryAction) {
+                     Menu {
+                         if model.hasSession || model.agentRun != nil {
+-                            Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
++                            Button("其他控制",systemImage:"slider.horizontal.3") { tools = true }
+                         }
+                         if model.hasSession || model.initialized {
+-                            Button("End phone session",systemImage:"power",role:.destructive) { disconnect() }
++                            Button("结束手机会话",systemImage:"power",role:.destructive) { disconnect() }
+                         }
+                         if !model.devices.isEmpty {
+-                            Button("Pair again",systemImage:"arrow.clockwise") { begin(forcePair:true) }
++                            Button("重新配对",systemImage:"arrow.clockwise") { begin(forcePair:true) }
+                         }
+-                    } label: { Image(systemName:"ellipsis.circle") }.accessibilityLabel("More options")
++                    } label: { Image(systemName:"ellipsis.circle") }.accessibilityLabel("更多选项")
+                 }
+             }
+         }
+@@ -132,8 +132,8 @@ struct PhoneSetup: View {
+         .sheet(isPresented:$tools,onDismiss:{ stage = model.phoneReady ? .ready : .welcome }) {
+             NavigationStack {
+                 ScrollView { GlidePanel(model:model).padding() }
+-                    .navigationTitle("Other controls").navigationBarTitleDisplayMode(.inline)
+-                    .toolbar { Button("Done") { tools = false } }
++                    .navigationTitle("其他控制").navigationBarTitleDisplayMode(.inline)
++                    .toolbar { Button("完成") { tools = false } }
+             }
+         }
+     }
+@@ -142,8 +142,8 @@ struct PhoneSetup: View {
+         switch stage {
+         case .welcome, .starting:
+             VStack(spacing:18) {
+-                item("network","Local network","Tap Allow so Skydive can find this iPhone.")
+-                item("shield","WireGuard","Import the profile once. Turn on SkyDive in WireGuard, then return here. Switch it off after use.")
++                item("network","本地网络","点“允许”，让 Skydive 找到本机。")
++                item("shield","WireGuard","已配置本机控制路由的用户可沿用原设置。使用 WireGuard 时，先导入并启用 SkyDive，使用后关闭。")
+                 if stage == .welcome { WireGuardExport() }
+             }.card()
+         case .pair, .pairing:
+@@ -153,12 +153,12 @@ struct PhoneSetup: View {
+                     .foregroundStyle(.blue).privacySensitive().card()
+             }
+             VStack(spacing:18) {
+-                item("1.circle.fill","Open Settings","Go to Privacy & Security → Developer Mode.")
+-                item("2.circle.fill","Tap Pair with Skydive","If asked, enter your iPhone passcode first.")
+-                item("3.circle.fill","Enter Skydive’s six digits","Return to Skydive after pairing. If you forget the code, switch back here to read it again.")
++                item("1.circle.fill","打开设置","前往“隐私与安全性” → “开发者模式”。")
++                item("2.circle.fill","点选与 Skydive 配对","如有提示，先输入锁屏密码。")
++                item("3.circle.fill","输入 Skydive 的六位配对码","配对后返回 Skydive。忘记配对码可切回此页查看。")
+             }.card()
+             if stage == .pairing && model.pairingCode != nil {
+-                Button("Restart pairing") {
++                Button("重新开始配对") {
+                     work?.cancel()
+                     stage = .starting
+                     work = Task {
+@@ -174,8 +174,8 @@ struct PhoneSetup: View {
+             }
+         case .ready:
+             VStack(spacing:16) {
+-                item("checkmark.circle.fill","Screen connected","Skydive can see this iPhone locally.")
+-                item("hand.tap.fill","Touch controls ready","Return to Skydive during a live session to stop it.")
++                item("checkmark.circle.fill","屏幕已连接","Skydive 可在本地查看这台 iPhone 的屏幕。")
++                item("hand.tap.fill","触控已就绪","实时会话期间可返回 Skydive 停止会话。")
+             }.card()
+         default: EmptyView()
+         }
+@@ -193,12 +193,12 @@ struct PhoneSetup: View {
+ 
+     @ViewBuilder private var buttons: some View {
+         switch stage {
+-        case .welcome: primary(returning ? "Reconnect" : "Continue") { begin() }
+-        case .pair: primary("Start pairing") { pair() }
+-        case .ready: primary("Done") { dismiss() }
++        case .welcome: primary(returning ? "重新连接" : "继续") { begin() }
++        case .pair: primary("开始配对") { pair() }
++        case .ready: primary("完成") { dismiss() }
+         case .failed:
+-            if openSettings { Button("Open Skydive settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
+-            primary(retryPair ? "Pair again" : "Try again") { begin(forcePair:retryPair) }
++            if openSettings { Button("打开 Skydive 设置") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
++            primary(retryPair ? "重新配对" : "重试") { begin(forcePair:retryPair) }
+         default: EmptyView()
+         }
+     }
+@@ -224,13 +224,13 @@ struct PhoneSetup: View {
+             if model.hasSession || model.agentRun != nil || model.initialized { await model.stop() }
+             guard !Task.isCancelled else { return }
+             guard model.startWireGuard() else {
+-                fail("Enable the exported SkyDive tunnel in WireGuard. Close any other local relay using port 51820 and retry.")
++                fail("请确认本地隧道已启用，关闭占用 51820 端口的其他中继后重试。")
+                 return
+             }
+             guard !Task.isCancelled else { return }
+             await model.prepare()
+             guard !Task.isCancelled else { return }
+-            guard model.initialized else { fail("Turn on Wi-Fi and allow Local Network in Skydive’s settings.",settings:true); return }
++            guard model.initialized else { fail("请打开 Wi-Fi，并允许 Skydive 访问本地网络。",settings:true); return }
+             model.startDiscovery()
+             if forcePair || model.devices.isEmpty { stage = .pair }
+             else if model.devices.count == 1 { await find(model.devices[0]) }
+@@ -240,7 +240,7 @@ struct PhoneSetup: View {
+ 
+     private func pair() {
+         stage = .pairing
+-        guard model.canStart else { fail("Please wait a moment and try again.",pair:true); return }
++        guard model.canStart else { fail("请稍后重试。",pair:true); return }
+         model.startPairing()
+         work = Task {
+             let start = Date()
+@@ -249,14 +249,14 @@ struct PhoneSetup: View {
+                 if Date().timeIntervalSince(start) > limit && !model.pairedNow {
+                     await model.stop()
+                     guard !Task.isCancelled else { return }
+-                    fail("Pairing timed out. Turn on Wi-Fi and start again for a fresh code.",pair:true)
++                    fail("配对超时。打开 Wi-Fi 后重新获取配对码。",pair:true)
+                     return
+                 }
+                 do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+             }
+             guard !Task.isCancelled else { return }
+             guard model.pairedNow, let selected = model.justPairedDevice else {
+-                explain("Pairing didn’t finish. Start again, select Skydive in Developer Mode and enter the new code promptly.",pair:true)
++                explain("配对未完成。请重新开始，在开发者模式中选择 Skydive 并及时输入新码。",pair:true)
+                 return
+             }
+             await find(selected)
+@@ -278,7 +278,7 @@ struct PhoneSetup: View {
+         }
+         if model.hasSession || model.connecting { await model.stop() }
+         guard !Task.isCancelled else { return }
+-        explain("Skydive couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in Skydive’s settings.",settings:true)
++        explain("无法连接本机。请开启 Wi-Fi、解锁手机并检查本地网络权限。",settings:true)
+     }
+ 
+     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {
+@@ -287,15 +287,15 @@ struct PhoneSetup: View {
+ 
+     private func explain(_ fallback:String,settings:Bool = false,pair:Bool = false) {
+         switch model.lastFailure {
+-        case .localNetworkDenied: fail("Turn on Local Network for Skydive, then come back and try again.",settings:true)
+-        case .developerModeDisabled: fail("Open Settings → Privacy & Security → Developer Mode. Turn it on and follow the restart instructions.")
+-        case .deviceLocked: fail("Unlock this iPhone and try again.")
+-        case .deviceBusy: fail("End any other phone control session, then try again.")
++        case .localNetworkDenied: fail("允许 Skydive 访问本地网络后返回重试。",settings:true)
++        case .developerModeDisabled: fail("打开设置 → 隐私与安全性 → 开发者模式，开启后按提示重启。")
++        case .deviceLocked: fail("解锁这台 iPhone 后重试。")
++        case .deviceBusy: fail("请结束其他手机控制会话后重试。")
+         case .developerImageUnavailable,.developerImageIncompatible:
+-            fail("Prepare developer services for this iOS version using a computer, then retry.")
++            fail("请用电脑为此 iOS 版本准备开发者服务后重试。")
+         case .needsPairing,.pairingTimedOut,.pairingRejected,.incorrectPairingCode,.corruptPairingRecord,.peerAuthenticationFailed:
+-            fail("Start pairing again. Select Skydive in Developer Mode and enter the latest code.",pair:true)
+-        case .decoderFailed,.mediaStalled: fail("Hold this iPhone upright, unlock it and try again.")
++            fail("重新配对，在开发者模式中选择 Skydive 并输入最新配对码。",pair:true)
++        case .decoderFailed,.mediaStalled: fail("请解锁这台 iPhone，待屏幕稳定后重试。")
+         default: fail(fallback,settings:settings,pair:pair)
+         }
+     }
+diff --git a/Examples/CellUseDemo/ReplyInbox.swift b/Examples/CellUseDemo/ReplyInbox.swift
+index 2b2d1c9..8f67631 100644
+--- a/Examples/CellUseDemo/ReplyInbox.swift
++++ b/Examples/CellUseDemo/ReplyInbox.swift
+@@ -73,7 +73,7 @@ struct ReplyHistory: View {
+     var body: some View {
+         NavigationStack(path:$inbox.path) {
+             List {
+-                if inbox.storageError { Text("Couldn’t access saved replies. Unlock this iPhone and try again.") }
++                if inbox.storageError { Text("无法读取已保存的回复，请解锁后重试。") }
+                 ForEach(inbox.items) { item in
+                     NavigationLink(value:item.id) {
+                         VStack(alignment:.leading,spacing:6) {
+@@ -84,25 +84,25 @@ struct ReplyHistory: View {
+                     }
+                 }.onDelete(perform:inbox.remove)
+                 if !inbox.items.isEmpty {
+-                    Section {} footer: { Text("The latest 30 replies stay on this iPhone until you delete them or sign out.") }
++                    Section {} footer: { Text("本机保留最近 30 条回复，直到你删除或退出登录。") }
+                 }
+             }
+             .overlay {
+                 if inbox.items.isEmpty && !inbox.storageError {
+-                    ContentUnavailableView("No replies yet",systemImage:"bubble.left.and.text.bubble.right",
+-                        description:Text("Ask Skydive a question during a session. Your answers will appear here."))
++                    ContentUnavailableView("暂无回复",systemImage:"bubble.left.and.text.bubble.right",
++                        description:Text("在会话中向 Skydive 提问，回复会显示在这里。"))
+                 }
+             }
+-            .navigationTitle("Replies")
++            .navigationTitle("回复记录")
+             .toolbar {
+                 if !inbox.items.isEmpty {
+                     ToolbarItem(placement:.topBarLeading) {
+-                        Button("Delete all",systemImage:"trash",role:.destructive) { confirmClear = true }
++                        Button("全部删除",systemImage:"trash",role:.destructive) { confirmClear = true }
+                     }
+                 }
+             }
+-            .confirmationDialog("Delete all replies?",isPresented:$confirmClear,titleVisibility:.visible) {
+-                Button("Delete all replies",role:.destructive) { inbox.clear() }
++            .confirmationDialog("删除所有回复？",isPresented:$confirmClear,titleVisibility:.visible) {
++                Button("删除所有回复",role:.destructive) { inbox.clear() }
+             }
+             .navigationDestination(for:UUID.self) { id in
+                 if let item = inbox.items.first(where:{ $0.id == id }) {
+@@ -111,26 +111,26 @@ struct ReplyHistory: View {
+                             Text(item.date,format:.dateTime.month().day().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
+                             Text(verbatim:item.note.text).textSelection(.enabled).privacySensitive().lineSpacing(4)
+                             HStack(spacing:18) {
+-                                Button("Copy",systemImage:"doc.on.doc") {
++                                Button("复制",systemImage:"doc.on.doc") {
+                                     UIPasteboard.general.setItems([["public.utf8-plain-text":item.note.text]],options:[.localOnly:true])
+                                 }
+                                 ShareLink(item:item.note.text)
+                             }.buttonStyle(.bordered)
+                         }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
+-                    }.navigationTitle("Reply").navigationBarTitleDisplayMode(.inline)
++                    }.navigationTitle("回复").navigationBarTitleDisplayMode(.inline)
+                 } else {
+-                    ContentUnavailableView("Reply unavailable",systemImage:"bubble.left")
++                    ContentUnavailableView("回复不可用",systemImage:"bubble.left")
+                 }
+             }
+         }
+         .safeAreaInset(edge:.bottom) {
+             HStack {
+                 if live.active {
+-                    if live.streaming { Button("Pause sharing") { live.pause() } }
+-                    Button("Stop session",role:.destructive) { live.stop() }
++                    if live.streaming { Button("暂停共享") { live.pause() } }
++                    Button("停止会话",role:.destructive) { live.stop() }
+                 }
+                 Spacer()
+-                Button("Done") { inbox.presented = false }.bold()
++                Button("完成") { inbox.presented = false }.bold()
+             }.padding().background(.bar)
+         }
+     }
+@@ -140,9 +140,9 @@ struct ReplyPreferences: View {
+     @AppStorage("replies.private") private var hide = false
+     var body: some View {
+         Section {
+-            Toggle("Hide reply previews",isOn:$hide)
++            Toggle("隐藏回复预览",isOn:$hide)
+         } footer: {
+-            Text("Skydive requests an expanded Dynamic Island for replies. Hide previews to keep the text in Skydive. You can always read answers in your inbox.")
++            Text("默认在灵动岛展开回复。隐藏预览后，可在 Skydive 的回复记录中阅读。")
+         }
+     }
+ }
+diff --git a/Examples/CellUseDemo/SessionActivity.swift b/Examples/CellUseDemo/SessionActivity.swift
+index 5fbeb5d..b087f22 100644
+--- a/Examples/CellUseDemo/SessionActivity.swift
++++ b/Examples/CellUseDemo/SessionActivity.swift
+@@ -19,18 +19,18 @@ import Foundation
+     }
+ 
+     static func alertTitle(for kind: SessionNote.Kind, hidden: Bool) -> String {
+-        if hidden { return "Skydive replied" }
++        if hidden { return "Skydive 已回复" }
+         switch kind {
+         case .reply: return "Skydive"
+-        case .done: return "Skydive · Done"
+-        case .help: return "Skydive needs help"
++        case .done: return "Skydive · 已完成"
++        case .help: return "Skydive 需要帮助"
+         case .progress: return "Skydive"
+         }
+     }
+ 
+     private static func alertConfiguration(for note: SessionNote, hidden: Bool) -> AlertConfiguration {
+         let title = alertTitle(for: note.kind, hidden: hidden)
+-        let body = hidden ? "Open Skydive to read the reply." : note.text
++        let body = hidden ? "打开 Skydive 阅读回复。" : note.text
+         return AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default)
+     }
+ 
+diff --git a/Examples/CellUseDemo/SkydiveBridge.h b/Examples/CellUseDemo/SkydiveBridge.h
+index 0c77326..4d0a3c9 100644
+--- a/Examples/CellUseDemo/SkydiveBridge.h
++++ b/Examples/CellUseDemo/SkydiveBridge.h
+@@ -6,6 +6,7 @@
+ uint64_t skydive_launch_begin(uint32_t target);
+ int32_t skydive_launch_poll(uint64_t request, bool clear);
+ bool skydive_launch_available(void);
++void skydive_keyboard_compat(bool enabled);
+ int32_t skydive_launch_ms(uint64_t request, bool service);
+ 
+ int sky_emp_start(const char *server, const char *peer);
+diff --git a/Examples/CellUseDemo/StartSkydiveIntent.swift b/Examples/CellUseDemo/StartSkydiveIntent.swift
+index 5d98efe..bf221f6 100644
+--- a/Examples/CellUseDemo/StartSkydiveIntent.swift
++++ b/Examples/CellUseDemo/StartSkydiveIntent.swift
+@@ -17,8 +17,8 @@ import Observation
+ }
+ 
+ struct StartSkydiveIntent: AppIntent {
+-    static let title: LocalizedStringResource = "Start Skydive"
+-    static let description = IntentDescription("Open Skydive and start sharing your screen and microphone with OpenAI using your sharing preferences.")
++    static let title: LocalizedStringResource = "启动 Skydive"
++    static let description = IntentDescription("按你的共享偏好打开 Skydive，开始向 OpenAI 分享屏幕和麦克风。")
+     static var supportedModes: IntentModes { .foreground(.immediate) }
+     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
+ 
+@@ -33,6 +33,6 @@ struct SkydiveShortcuts: AppShortcutsProvider {
+         AppShortcut(intent: StartSkydiveIntent(), phrases: [
+             "Start \(.applicationName)",
+             "Start a session in \(.applicationName)"
+-        ], shortTitle: "Start Skydive", systemImageName: "waveform")
++        ], shortTitle: "启动 Skydive", systemImageName: "waveform")
+     }
+ }
+diff --git a/Examples/CellUseDemo/WireGuardLoop.swift b/Examples/CellUseDemo/WireGuardLoop.swift
+index 6a61d63..675df69 100644
+--- a/Examples/CellUseDemo/WireGuardLoop.swift
++++ b/Examples/CellUseDemo/WireGuardLoop.swift
+@@ -73,12 +73,12 @@ struct WireGuardExport: View {
+     @State private var failed = false
+     var body: some View {
+         VStack(spacing:8) {
+-            Button("Export SkyDive.conf") {
++            Button("导出 SkyDive.conf") {
+                 do { url = try WireGuardLoop.exportURL(); exporting = true }
+                 catch { failed = true }
+             }.buttonStyle(.bordered)
+-            Text("Save to On My iPhone. Import in WireGuard, then delete the file. It contains a private key.").font(.footnote)
+-            if failed { Text("Unlock your phone and try exporting again.").foregroundStyle(.red) }
++            Text("请存入“我的 iPhone”。文件含有私钥，导入 WireGuard 后请删除。").font(.footnote)
++            if failed { Text("请解锁手机，重新导出。").foregroundStyle(.red) }
+         }.sheet(isPresented:$exporting,onDismiss:{
+             if let url { try? FileManager.default.removeItem(at:url) }
+             url = nil
+diff --git a/Examples/SharedBrand/SessionNote.swift b/Examples/SharedBrand/SessionNote.swift
+index 67cb2be..614381e 100644
+--- a/Examples/SharedBrand/SessionNote.swift
++++ b/Examples/SharedBrand/SessionNote.swift
+@@ -91,31 +91,31 @@ enum ControlIssue: String, Codable, Sendable {
+ 
+     var title: String {
+         switch self {
+-        case .screen: "Waiting for the screen"
+-        case .touch: "Waiting for touch control"
+-        case .orientation: "Rotate your iPhone"
+-        case .safety: "Checking this action"
+-        case .silent: "No sound detected"
+-        case .muted: "Paused · Mic muted"
+-        case .interrupted: "Paused · Audio interrupted"
+-        case .disconnected: "Phone disconnected"
+-        case .service: "Connection lost"
+-        case .confirmation: "Confirmation needed"
++        case .screen: "等待画面"
++        case .touch: "等待触控"
++        case .orientation: "请旋转手机"
++        case .safety: "正在检查操作"
++        case .silent: "未检测到声音"
++        case .muted: "已暂停 · 麦克风静音"
++        case .interrupted: "已暂停 · 音频中断"
++        case .disconnected: "手机已断开"
++        case .service: "连接中断"
++        case .confirmation: "需要确认"
+         }
+     }
+ 
+     var hint: String {
+         switch self {
+-        case .screen: "Unlock your iPhone and keep the screen on."
+-        case .touch: "If control doesn’t return, reconnect in Skydive."
+-        case .orientation: "Hold your iPhone upright to continue."
+-        case .safety: "Wait for the check to finish."
+-        case .silent: "Check your microphone and audio input."
+-        case .muted: "Open Skydive to unmute and resume."
+-        case .interrupted: "Resume in Skydive when your audio is available."
+-        case .disconnected: "Open Skydive to reconnect this iPhone."
+-        case .service: "Check your network and start another session."
+-        case .confirmation: "Review the action on your iPhone before continuing."
++        case .screen: "请解锁并保持屏幕亮起。"
++        case .touch: "如控制未恢复，请回到 Skydive 重新连接。"
++        case .orientation: "请等屏幕方向稳定后继续。"
++        case .safety: "请等待检查完成。"
++        case .silent: "请检查麦克风和音频输入。"
++        case .muted: "打开 Skydive，取消静音并继续。"
++        case .interrupted: "音频可用时在 Skydive 中继续。"
++        case .disconnected: "打开 Skydive 重新连接。"
++        case .service: "检查网络，重新开始会话。"
++        case .confirmation: "请先在手机上检查操作，再继续。"
+         }
+     }
+ }
+diff --git a/Examples/SharedBrand/SkydiveAttributes.swift b/Examples/SharedBrand/SkydiveAttributes.swift
+index e99ea8f..d2bab63 100644
+--- a/Examples/SharedBrand/SkydiveAttributes.swift
++++ b/Examples/SharedBrand/SkydiveAttributes.swift
+@@ -19,15 +19,15 @@ struct SkydiveAttributes: ActivityAttributes {
+ 
+         var title: String {
+             switch self {
+-            case .ready: "Connecting"
+-            case .sharing: "Listening"
+-            case .paused: "Sharing paused"
++            case .ready: "正在连接"
++            case .sharing: "正在听"
++            case .paused: "已暂停共享"
+             case .feedback(let note):
+                 switch note.kind {
+-                case .reply: "Reply"
+-                case .done: "Done"
+-                case .progress: "Working"
+-                case .help: "Needs help"
++                case .reply: "回复"
++                case .done: "已完成"
++                case .progress: "处理中"
++                case .help: "需要帮助"
+                 }
+             }
+         }
+diff --git a/Examples/SkydiveActivity/SkydiveWidget.swift b/Examples/SkydiveActivity/SkydiveWidget.swift
+index dcc9d8a..30d4ce4 100644
+--- a/Examples/SkydiveActivity/SkydiveWidget.swift
++++ b/Examples/SkydiveActivity/SkydiveWidget.swift
+@@ -40,7 +40,7 @@ private struct Badge: View {
+                     } else if let note = context.state.feedbackNote, note.needsAlert {
+                         Text(verbatim:note.text).font(.subheadline).lineLimit(3).privacySensitive()
+                     } else {
+-                        Text(context.state.sharingActive ? "Sharing screen and microphone" : context.state.title)
++                        Text(context.state.sharingActive ? "正在共享屏幕和麦克风" : context.state.title)
+                             .font(.subheadline).foregroundStyle(.secondary)
+                     }
+                 }
+@@ -132,7 +132,7 @@ private struct VoiceBars: View {
+         .frame(width:27,height:20)
+         .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:levels)
+         .accessibilityElement(children:.ignore)
+-        .accessibilityLabel("Microphone level")
++        .accessibilityLabel("麦克风音量")
+         .accessibilityValue("\(levels.max() ?? 0) of 8")
+     }
+ }
+diff --git a/Scripts/build-glide-pairing.sh b/Scripts/build-glide-pairing.sh
+index 1ed3a29..f08082c 100644
+--- a/Scripts/build-glide-pairing.sh
++++ b/Scripts/build-glide-pairing.sh
+@@ -73,5 +73,7 @@ s=p.read_text().replace('python3 "$REPOSITORY_ROOT/BuildSupport/bootstrap_idevic
+ p.write_text(s)
+ PY
+ python3 ../../Scripts/enable-quick-launch.py
++# Apply only to the disposable, already-verified copy. No changes to pairing.
++patch --batch -F 0 -p1 < "$project_root/Patches/duo-input.patch"
+ bash Scripts/build-protocol-xcframework.sh
+ rsync -a Rust/Artifacts/DeviceHubFFI.xcframework/ ../devicehub/Rust/Artifacts/DeviceHubFFI.xcframework/
