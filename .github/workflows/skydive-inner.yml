@@ -8,6 +8,7 @@ on:
       - Duo/*.patch
       - Updates/*.patch
       - Updates/duo78.diff
+      - Checks/duo78.diff
 permissions:
   contents: read
 jobs:
@@ -40,12 +41,14 @@ jobs:
           git apply --whitespace=nowarn ../Updates/rotation.patch
           git apply --whitespace=nowarn ../Updates/controls-zh.patch
           git apply --whitespace=nowarn ../Updates/duo78.diff
+          git apply --whitespace=nowarn ../Checks/duo78.diff
           python3 Scripts/test-bootstrap.py
           git diff --check -- Config Examples
           swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
       - name: Verify native control, geometry and input
         if: runner.os == 'Linux'
         run: |
+          bash Scripts/test-duo-clicks.sh
           python3 Scripts/bootstrap.py
           rustup toolchain install 1.95.0 --profile minimal
           export RUSTUP_TOOLCHAIN=1.95.0
@@ -171,6 +174,13 @@ jobs:
         with:
           name: Skydive-Duo-ZH-78-${{ matrix.image }}
           path: upstream/Skydive-Duo-ZH-78.ipa
+          if-no-files-found: error
+      - name: Download on iPhone without an outer zip
+        uses: actions/upload-artifact@v7
+        if: success() && runner.os == 'macOS'
+        with:
+          path: upstream/Skydive-Duo-ZH-78.ipa
+          archive: false
           if-no-files-found: error
       - name: Run additional macOS host tests
         if: runner.os == 'macOS'
