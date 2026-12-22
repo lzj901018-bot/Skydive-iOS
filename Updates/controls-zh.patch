@@ -1,0 +1,242 @@
+--- a/Examples/CellUseDemo/GlidePanel.swift
++++ b/Examples/CellUseDemo/GlidePanel.swift
+@@ -4,54 +4,59 @@
+ struct GlidePanel: View {
+     let model: ProbeModel
+     @State private var vision = false
+-    @State private var command = "Scroll down"
++    @State private var command = "向下滚动"
+     @State private var key = ""
+     @State private var confirm = false
+     @FocusState private var editing: Bool
++    private func statusName(_ code: String) -> String {
++        ["idle": "待命", "observing": "正在查看屏幕", "deciding": "正在分析",
++         "delivering": "正在执行", "waiting": "等待中", "completed": "已完成",
++         "stopped": "已停止"][code] ?? code
++    }
+     var body: some View {
+         VStack(alignment: .leading, spacing: 14) {
+-            Picker("Control mode", selection: $vision) {
+-                Text("Local").tag(false)
++            Picker("控制方式", selection: $vision) {
++                Text("本机").tag(false)
+                 Text("OpenAI Vision").tag(true)
+             }.pickerStyle(.segmented)
+-            Text("What should I do?").font(.title2.bold())
+-            TextField("Type or dictate a command", text: $command, axis: .vertical)
++            Text("要执行什么操作？").font(.title2.bold())
++            TextField("输入或听写指令", text: $command, axis: .vertical)
+                 .lineLimit(1...4).focused($editing).textFieldStyle(.roundedBorder)
+             if vision {
+-                SecureField("OpenAI API key", text: $key)
++                SecureField("OpenAI API 密钥", text: $key)
+                     .autocorrectionDisabled().textInputAutocapitalization(.never)
+                     .textFieldStyle(.roundedBorder).privacySensitive().focused($editing)
+-                Text("Up to 3 actions. Each step sends your command and a full screenshot to OpenAI. API charges apply. Use only non-sensitive test screens. Taps can miss.")
++                Text("最多执行 3 步。每一步都会向 OpenAI 发送指令和完整截屏，并产生 API 费用。点击可能偏移，请只在不含隐私信息的页面测试。")
+             } else {
+                 HStack {
+-                    ForEach(["Scroll down", "Tap General", "Type Hello"], id: \.self) { sample in
++                    ForEach(["向下滚动", "点击 通用", "输入 Hello"], id: \.self) { sample in
+                         Button(sample) { command = sample }.buttonStyle(.bordered).controlSize(.small)
+                     }
+                 }
+-                Text("Dictate Scroll up or down, Tap followed by a unique visible label, or Type followed by text. Type accepts up to 32 printable ASCII characters. Skydive keeps screen images on this phone in Local mode.")
++                Text("可用“向上滚动”“向下滚动”“点击 标签名”或“输入 Hello”。只会点击屏幕上唯一匹配的标签。本机测试限输入 32 个可打印的 ASCII 字符，截屏留在本机。")
+             }
+-            Text("Prepare the target app first. After starting, switch to it within 4 seconds. Return here to stop.")
++            Text("先准备好目标应用。开始后请在 4 秒内切换过去，返回此处即可停止。")
+                 .font(.callout.bold())
+             if let run = model.agentRun {
+-                Text("\(run.report.runner.status.rawValue.capitalized) · \(run.report.runner.acceptedInputCount) inputs accepted").bold()
+-                if let reason = run.report.runner.stopReason { Text(reason) }
++                Text("\(statusName(run.report.runner.status.rawValue)) · 已接受 \(run.report.runner.acceptedInputCount) 次输入").bold()
++                if let reason = run.report.runner.stopReason { Text("停止原因代码 · " + reason) }
+                 Text(model.glideStatus)
+-                Text("Close this sheet and reconnect to run another task.")
++                Text("如需执行新任务，请关闭本页并重新连接。")
+             } else {
+                 Button {
+                     editing = false
+                     confirm = true
+                 } label: {
+-                    Label("Start task", systemImage: "play.fill").frame(maxWidth: .infinity)
++                    Label("开始任务", systemImage: "play.fill").frame(maxWidth: .infinity)
+                 }.buttonStyle(.borderedProminent).controlSize(.large)
+                 .disabled(!model.canArmControlDemo || (vision ? key.isEmpty || command.isEmpty : GlideCommand.local(command) == nil && LabelAgent.label(command) == nil))
+-                if !model.canArmControlDemo { Text("Return to phone setup to connect.").foregroundStyle(.secondary) }
++                if !model.canArmControlDemo { Text("请返回手机设置完成连接。").foregroundStyle(.secondary) }
+             }
+         }
+         .font(.subheadline)
+         .padding().background(.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 22))
+-        .confirmationDialog(vision ? "Send screenshots to OpenAI and allow up to 3 actions?" : "Allow one action in the next app?", isPresented: $confirm, titleVisibility: .visible) {
+-            Button("Start and switch apps") {
++        .confirmationDialog(vision ? "要发送截屏给 OpenAI 并允许执行最多 3 步操作吗？" : "允许在下一个应用中执行一次操作吗？", isPresented: $confirm, titleVisibility: .visible) {
++            Button("开始并切换应用") {
+                 model.armGlide(goal: command, key: vision ? key.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+                 key = ""
+             }
+--- a/Examples/CellUseDemo/GlideAgent.swift
++++ b/Examples/CellUseDemo/GlideAgent.swift
+@@ -2,8 +2,21 @@
+ import CellUse
+ 
+ enum GlideCommand {
++    // The local panel accepts either language. The remote protocol and
++    // accepted text length/character checks remain unchanged.
++    static func normalized(_ command: String) -> String {
++        let input = command.trimmingCharacters(in: .whitespacesAndNewlines)
++        switch input.trimmingCharacters(in: .punctuationCharacters) {
++        case "向下滚动": return "Scroll down"
++        case "向上滚动": return "Scroll up"
++        default:
++            if input.hasPrefix("点击") { return "Tap " + String(input.dropFirst(2)) }
++            if input.hasPrefix("输入 ") { return "Type " + String(input.dropFirst(3)) }
++            return input
++        }
++    }
+     static func local(_ command: String) -> PhoneAction? {
+-        let raw = command.trimmingCharacters(in: .whitespacesAndNewlines)
++        let raw = GlideCommand.normalized(command)
+         let words = raw.lowercased().trimmingCharacters(in: .punctuationCharacters)
+         switch words {
+         case "scroll down", "scroll up":
+@@ -53,7 +66,7 @@
+     func nextAction(for observation: PhoneObservation) async throws -> PhoneDecision {
+         do {
+             guard observation.acceptedInputCount < 3 else {
+-                await update("Three actions reached. Check the result.")
++                await update("已执行 3 步，请核对结果。")
+                 return PhoneDecision(observation: observation, action: .finish)
+             }
+             let prompt = """
+@@ -91,11 +104,11 @@
+                   let json = parts.first?["text"] as? String else { throw Failure.invalid }
+             let action = try JSONDecoder().decode(Reply.self, from: Data(json.utf8)).validated()
+             history.append(json)
+-            await update(action == .finish ? "Model stopped. Check the result." : "Requested " + action.kind)
++            await update(action == .finish ? "模型已停止，请核对结果。" : "已请求操作 · " + action.kind)
+             return PhoneDecision(observation: observation, action: action)
+         } catch {
+-            if case Failure.http(let code) = error { await update("API error \(code). Check key and billing.") }
+-            else { await update("Vision stopped. Check the connection or try a simpler task.") }
++            if case Failure.http(let code) = error { await update("API 错误 \(code)，请检查密钥和账户余额。") }
++            else { await update("视觉任务已停止。请检查连接或尝试更简单的任务。") }
+             throw error
+         }
+     }
+@@ -106,7 +119,7 @@
+ struct LabelAgent: PhoneAgent {
+     let target: String
+     static func label(_ command: String) -> String? {
+-        let raw = command.trimmingCharacters(in: .whitespacesAndNewlines)
++        let raw = GlideCommand.normalized(command)
+         guard raw.lowercased().hasPrefix("tap ") else { return nil }
+         let name = raw.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
+         return name.isEmpty ? nil : name
+@@ -117,6 +130,7 @@
+         let request = VNRecognizeTextRequest()
+         request.recognitionLevel = .accurate
+         request.usesLanguageCorrection = false
++        request.automaticallyDetectsLanguage = true
+         try VNImageRequestHandler(data: observation.screenshotPNG, options: [:]).perform([request])
+         try Task.checkCancellation()
+         let matches = (request.results ?? []).filter { item in
+--- a/Examples/CellUseDemo/AppLink.swift
++++ b/Examples/CellUseDemo/AppLink.swift
+@@ -15,7 +15,7 @@
+         pickupMs = nil
+         serviceMs = nil
+         try Task.checkCancellation()
+-        guard valid() else { throw GlideError("Launch cancelled.") }
++        guard valid() else { throw GlideError("已取消打开应用。") }
+         guard let target = app.pairedTarget else {
+             guard UIApplication.shared.applicationState == .active else { return (false,.launchExpired) }
+             return (await UIApplication.shared.open(QuickLaunch.routineURL,options:[:]),.alarmShortcut)
+@@ -47,6 +47,6 @@
+             default: return (false,.launchExpired)
+             }
+         }
+-        throw GlideError("Launch cancelled.")
++        throw GlideError("已取消打开应用。")
+     }
+ }
+--- a/Examples/CellUseDemo/GlideCommands.swift
++++ b/Examples/CellUseDemo/GlideCommands.swift
+@@ -40,7 +40,7 @@
+     // without movement. Keep a physical contact down across those messages.
+     mutating func contact(_ command: [String:Any]) throws -> [PhoneInputEvent]? {
+         let kind = command["type"] as? String
+-        let invalid = GlideError("Invalid touch sequence.")
++        let invalid = GlideError("触控顺序无效。")
+         func point(_ x: Double?, _ y: Double?) throws -> CGPoint {
+             guard let x, let y, (0...1).contains(x/Double(width)),
+                   (0.055...0.95).contains(y/Double(height)) else { throw invalid }
+@@ -80,13 +80,13 @@
+             toX:to.x/Double(width),toY:to.y/Double(height),duration:0.35)
+         guard action.inputValidationError == nil,
+               min(from.y,to.y) >= Double(height)*0.055, max(from.y,to.y) <= Double(height)*0.95 else {
+-            throw GlideError("Swipe outside app area.")
++            throw GlideError("滑动位置超出应用范围。")
+         }
+         return action
+     }
+ 
+     mutating func decode(_ command: [String:Any]) throws -> PhoneAction? {
+-        let invalid = GlideError("Unsupported control request")
++        let invalid = GlideError("不支持此控制请求。")
+         func axis(_ value: Any?, _ previous: Double?, _ limit: Int) throws -> Double? {
+             guard let value else { return previous }
+             let axis = value as? [String:Any]
+--- a/Examples/CellUseDemo/GlideLive.swift
++++ b/Examples/CellUseDemo/GlideLive.swift
+@@ -528,7 +528,7 @@
+         guard let screen = pc.addTransceiver(with:video,init:send) else { throw GlideError("屏幕视频不可用。") }
+         let dc = RTCDataChannelConfiguration()
+         dc.isNegotiated = true; dc.channelId = 0; dc.isOrdered = true
+-        guard let data = pc.dataChannel(forLabel:"",configuration:dc) else { throw GlideError("No command channel.") }
++        guard let data = pc.dataChannel(forLabel:"",configuration:dc) else { throw GlideError("未能建立指令通道。") }
+         let listener = Events()
+         events = listener; channel = data; data.delegate = listener
+         let offer = try await pc.offer(for:constraints)
+--- a/Examples/CellUseDemo/ProbeModel.swift
++++ b/Examples/CellUseDemo/ProbeModel.swift
+@@ -176,7 +176,7 @@
+             agent = ScriptedPhoneAgent(actions: [action, .finish])
+         } else { return }
+         armRuntime(session: session, agent: agent, provider: key == nil ? "Local" : "OpenAI", demo: "Glide")
+-        message = "Switch to your target app now. Return to Skydive to cancel."
++        message = "请立即切换到目标应用，返回 Skydive 即可取消。"
+         glideStatus = ""
+     }
+     private func setGlideStatus(_ text: String) { glideStatus = text }
+--- a/Examples/CellUseDemo/ContinuedWork.swift
++++ b/Examples/CellUseDemo/ContinuedWork.swift
+@@ -122,7 +122,7 @@
+             return
+         }
+         let request = BGContinuedProcessingTaskRequest(identifier: id,
+-            title: "cell-use", subtitle: "Checking 60 screen images")
++            title: "cell-use", subtitle: "正在检查 60 张截屏")
+         request.strategy = .fail
+         timeout = Task { [weak self] in
+             do { try await Task.sleep(for: .seconds(10)) } catch { return }
+@@ -179,7 +179,7 @@
+         snapshot.resolvedAgentDecisions = agentProgress.resolvedDecisions
+         snapshot.agentRunnerCompleted = agentProgress.runnerCompleted
+         publishProgress(task, completed: agentProgress.completedUnits, total: agentProgress.totalUnits)
+-        task.updateTitle("cell-use", subtitle: "Images \(min(agentProgress.completedImages, agentProgress.targetImages))/60; decisions \(agentProgress.resolvedDecisions)/4")
++        task.updateTitle("cell-use", subtitle: "画面 \(min(agentProgress.completedImages, agentProgress.targetImages))/60，决策 \(agentProgress.resolvedDecisions)/4")
+     }
+ 
+     private func publishProgress(_ task: BGContinuedProcessingTask, completed: Int, total: Int) {
+@@ -204,7 +204,7 @@
+         snapshot.completedImages = progress.completedImages
+         snapshot.selectedInputFinished = progress.selectedInputFinished
+         publishProgress(task, completed: progress.completedUnits, total: progress.totalUnits)
+-        let detail = progress.requiresSelectedInput ? "\(snapshot.completedImages) images; input plan \(progress.selectedInputFinished ? "captured" : "pending")" : "Checked \(snapshot.completedImages) of 60 images"
++        let detail = progress.requiresSelectedInput ? "\(snapshot.completedImages) 张截屏，输入计划\(progress.selectedInputFinished ? "已采集" : "待执行")" : "已检查 \(snapshot.completedImages)/60 张截屏"
+         task.updateTitle("cell-use", subtitle: detail)
+         return progress.complete
+     }
