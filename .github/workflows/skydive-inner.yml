@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/skydive-inner.yml
       - Duo/*.patch
+      - Updates/*.patch
 permissions:
   contents: read
 jobs:
@@ -107,6 +108,10 @@ jobs:
               replace(factory,'{ '+args+' in','{ '+args+' async throws(NativeSessionFailure) in')
           replace(factory,'@Sendable () async throws(NativeSessionFailure) -> Void = {\n',
                   '@Sendable () async throws(NativeSessionFailure) -> Void = { () async throws(NativeSessionFailure) in\n')
+          # Xcode 26 imports the throwing synchronous background task API.
+          replace('Examples/CellUseDemo/ContinuedWork.swift',
+                  'try await BGTaskScheduler.shared.submitTaskRequest(request)',
+                  'try BGTaskScheduler.shared.submit(request)')
           # Keep the link smoke test for the arm64 iPhone target.
           script=Path(hub+'Scripts/build-protocol-xcframework.sh')
           s=script.read_text()
@@ -149,7 +154,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -o pipefail
-          bash Scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/app.log" | grep -vE '^    |^Swift|^CompileSwift|^Copy|^Ld |^MkDir'
+          bash Scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/app.log" | grep --line-buffered -vE '^    |^Swift|^CompileSwift|^Copy|^Ld |^MkDir'
           bash Scripts/test-landscape.sh
       - name: Verify package and name IPA
         if: always() && !cancelled() && runner.os == 'macOS' && hashFiles('upstream/.build/cell-use-demo-unsigned.ipa') != ''
