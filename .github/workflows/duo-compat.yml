@@ -10,6 +10,7 @@ on:
           - macos-26-intel
           - macos-26
           - macos-15-intel
+          - macos-15
   push:
     branches: [main]
     paths:
@@ -18,8 +19,8 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Skydive 78 · iOS 27.2 link · ${{ inputs.runner || 'macos-15-intel' }}
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    name: Skydive 78 · iOS 27.2 link · ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 55
     defaults:
       run:
@@ -44,17 +45,15 @@ jobs:
           git apply --whitespace=nowarn ../Updates/duo78.diff
           git apply --whitespace=nowarn ../Checks/duo78.diff
           python3 Scripts/test-bootstrap.py
-          bash Scripts/test-duo-clicks.sh
           git diff --check -- Config Examples
           swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
       - name: Prepare Apple tools
         if: runner.os == 'macOS'
         run: |
-          if [[ "${{ inputs.runner || 'macos-15-intel' }}" != xcode-27 ]]; then
-            xc=$(python3 -c 'import pathlib,re; print(max((p for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if "beta" not in p.name),key=lambda p:tuple(map(int,re.findall("[0-9]+",p.name)))))')
-            sudo xcode-select -s "$xc/Contents/Developer"
-          fi
+          xc=$(python3 -c 'import pathlib,re; print(max((p for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if "beta" not in p.name),key=lambda p:tuple(map(int,re.findall("[0-9]+",p.name)))))')
+          sudo xcode-select -s "$xc/Contents/Developer"
           xcodebuild -version
+          bash Scripts/test-duo-clicks.sh
           xcrun --sdk iphoneos --show-sdk-version
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 --max-time 90 'https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip' -o xcodegen.zip
@@ -154,9 +153,6 @@ jobs:
               assert obj.read_bytes().lstrip().startswith((b'---',b'{')),obj
           assert (sdk/'usr/lib/libSystem.tbd').is_file()
           PY
-          echo "DUO_LINK_SDK=$PWD" >> "$GITHUB_ENV"
-          echo "DUO_COMPILE_SDK=$(xcrun --sdk iphoneos --show-sdk-path)" >> "$GITHUB_ENV"
-          echo "DUO_CC=$(xcrun --find clang)" >> "$GITHUB_ENV"
           cat > "$RUNNER_TEMP/duo-clang" <<'CLANG'
           #!/usr/bin/env python3
           import os,sys
@@ -181,6 +177,9 @@ jobs:
           p.write_text(s)
           PY
           chmod 700 "$RUNNER_TEMP/duo-clang"
+          echo 'int main(void){return 0;}' | xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -x c -c - -o "$RUNNER_TEMP/test.o"
+          "$RUNNER_TEMP/duo-clang" -target arm64-apple-ios26.0 "$RUNNER_TEMP/test.o" -o "$RUNNER_TEMP/test-ios"
+          xcrun vtool -show-build "$RUNNER_TEMP/test-ios" | grep -E 'sdk 27[.]2'
       - name: Restore native libraries
         if: runner.os == 'macOS'
         id: libs
@@ -236,7 +235,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Skydive-Duo-ZH-78-${{ inputs.runner || 'macos-15-intel' }}
+          name: Skydive-Duo-ZH-78-${{ inputs.runner || 'macos-26-intel' }}
           path: upstream/Skydive-Duo-ZH-78.ipa
           if-no-files-found: error
       - name: Verify host tests
