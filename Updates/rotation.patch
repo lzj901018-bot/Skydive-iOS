@@ -1,0 +1,390 @@
+--- a/dependencies.json
++++ b/dependencies.json
+@@ -10,7 +10,7 @@
+     },
+     "probePatch": {
+       "path": "Patches/devicehub-media-diagnostics.patch",
+-      "sha256": "7155d0908a1ede081ed81ffc9c071937bfe3b1cd9862b1b7e7e1cbe12a908327",
++      "sha256": "cd3495f38fc3eea2fda6b0072cec90731bb5775089325cfc315bb91d728f6b5a",
+       "files": {
+         "Packages/DeviceHubKit/Sources/DeviceHubMedia/DeviceHubMedia.swift": {
+           "before": "af3f4f88be05ee72d52458fc3462a8b25dfd83205248576695743bc23dcf3ccc",
+@@ -66,7 +66,7 @@
+         },
+         "Packages/DeviceHubKit/Sources/DeviceHubTransport/RemoteSessionOperation.swift": {
+           "before": "43ab9d0f17eb4faa81cb7536f76fd7495d94556bf0cf821ee5f48c1956ec701f",
+-          "after": "f28fd546cd1d301b6c6d7f666de2b72257bfbe6d21af9fc7012ce9ea19efd472"
++          "after": "f28b3b2f2f28a32c55ef214e8085e5031f2691fbd0140265d4cfaecaf5c3d917"
+         },
+         "Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionLifecycle.swift": {
+           "before": "0e55f07ade48fa2844eed4a2e7a9920600cc0849ef0fee00a1084a617b5cc680",
+--- a/Patches/devicehub-media-diagnostics.patch
++++ b/Patches/devicehub-media-diagnostics.patch
+@@ -1378,7 +1378,15 @@
+          if let handle {
+ --- a/Packages/DeviceHubKit/Sources/DeviceHubTransport/RemoteSessionOperation.swift
+ +++ b/Packages/DeviceHubKit/Sources/DeviceHubTransport/RemoteSessionOperation.swift
+-@@ -233,6 +233,11 @@
++@@ -5,6 +5,7 @@
++ import DeviceHubPersistence
++ import Foundation
++ import ImageIO
+++import CoreGraphics
++ 
++ /// Breaks the construction cycle between a session value and its actor owner.
++ private actor RemoteSessionControl {
++@@ -233,6 +234,11 @@
+                  try emit(.hidReadinessChanged(.ready))
+              }
+  
+@@ -1390,21 +1398,29 @@
+          case let .displayGeometry(geometry):
+              displayGeometry = geometry
+  
+-@@ -290,14 +295,26 @@
++@@ -289,15 +295,33 @@
++             }
+  
+          case let .screenshot(screenshot):
+-             let image = try decode(screenshot)
++-            let image = try decode(screenshot)
+ -            let orientation: ScreenOrientation =
+ -                screenshot.pixelSize.height >= screenshot.pixelSize.width
+ -                    ? .portrait
+ -                    : .landscapeLeft
+++            var image = try decode(screenshot)
+ +            let orientation: ScreenOrientation
+ +            let nativePixels: PixelSize
+ +            if let displayGeometry {
+ +                orientation = displayGeometry.orientation
+ +                nativePixels = displayGeometry.pixelSize
+-+                guard screenshot.pixelSize == orientation.orientedSize(for: nativePixels) else {
+-+                    return
+++                let expected = orientation.orientedSize(for: nativePixels)
+++                if screenshot.pixelSize != expected {
+++                    // The inner panel may send an unturned image. Native
+++                    // geometry has already been checked against currentMode.
+++                    guard image.width == expected.height, image.height == expected.width,
+++                          expected.width != expected.height else { return }
+++                    image = try turnPanelImage(image, clockwise: orientation == .landscapeRight ||
+++                                               orientation == .portraitUpsideDown)
+ +                }
+ +            } else if screenshot.pixelSize.width > screenshot.pixelSize.height {
+ +                // Standalone screenshots have no input geometry.
+@@ -1422,6 +1438,37 @@
+                  orientation: orientation
+              )
+              frameContinuation.yield(RemoteDisplayFrame(
++@@ -433,6 +457,30 @@
++ }
++ 
++ private extension RemoteSessionOperation {
+++    // Draw once in presentation coordinates, leaving the PNG decoder's
+++    // size and bounds checks intact. Never re-encode an image for rotation.
+++    func turnPanelImage(_ image: CGImage, clockwise: Bool) throws -> CGImage {
+++        guard image.width * image.height <= 16_777_216,
+++              let surface = CGContext(data: nil, width: image.height, height: image.width,
+++                                      bitsPerComponent: 8, bytesPerRow: 0,
+++                                      space: CGColorSpaceCreateDeviceRGB(),
+++                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+++        else { throw DeviceHubError.decoderFailed }
+++        let w = CGFloat(image.width)
+++        let h = CGFloat(image.height)
+++        surface.interpolationQuality = .none
+++        if clockwise {
+++            surface.translateBy(x: 0, y: w)
+++            surface.rotate(by: -CGFloat.pi / 2)
+++        } else {
+++            surface.translateBy(x: h, y: 0)
+++            surface.rotate(by: CGFloat.pi / 2)
+++        }
+++        surface.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+++        guard let turned = surface.makeImage() else { throw DeviceHubError.decoderFailed }
+++        return turned
+++    }
+++
++     func decode(
++         _ screenshot: NativeScreenshot
++     ) throws -> CGImage {
+ --- a/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionLifecycle.swift
+ +++ b/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionLifecycle.swift
+ @@ -22,6 +22,8 @@
+--- a/Patches/duo-input.patch
++++ b/Patches/duo-input.patch
+@@ -1,9 +1,9 @@
+ diff --git a/Rust/DeviceHubFFI/src/duo.rs b/Rust/DeviceHubFFI/src/duo.rs
+ new file mode 100644
+-index 0000000..9dc4ff6
++index 0000000..1773047
+ --- /dev/null
+ +++ b/Rust/DeviceHubFFI/src/duo.rs
+-@@ -0,0 +1,247 @@
++@@ -0,0 +1,339 @@
+ +use super::*;
+ +use plist::Value;
+ +use std::sync::atomic::{AtomicBool, Ordering};
+@@ -37,10 +37,28 @@
+ +    pub touch: Option<u64>,
+ +    rotation: Option<u8>,
+ +    native_wide: bool,
+++    mode: Option<crate::png::PngDimensions>,
+ +    pub multiple: bool,
+ +    pub dark: bool,
+ +}
+ +impl Panel {
+++    // CoreDevice may send the inner panel's PNG in mode coordinates, even
+++    // after the UI has turned. Preserve the encoded PNG dimensions for the
+++    // decoder. Only the display geometry uses these presentation dimensions.
+++    pub fn presented(&self, frame: crate::png::PngDimensions) -> crate::png::PngDimensions {
+++        if self.touch.is_some()
+++            && matches!(self.rotation, Some(1 | 3))
+++            && self.mode == Some(frame)
+++            && frame.width != frame.height
+++        {
+++            crate::png::PngDimensions {
+++                width: frame.height,
+++                height: frame.width,
+++            }
+++        } else {
+++            frame
+++        }
+++    }
+ +    pub fn align(&self, frame: crate::png::PngDimensions, state: &mut OrientationState) {
+ +        if self.touch.is_none() {
+ +            return;
+@@ -48,11 +66,22 @@
+ +        let Some(mut turns) = self.rotation else {
+ +            return;
+ +        };
+++        if let Some(mode) = self.mode {
+++            let expected = if turns % 2 == 1 {
+++                (mode.height, mode.width)
+++            } else {
+++                (mode.width, mode.height)
+++            };
+++            if expected != (frame.width, frame.height) {
+++                return;
+++            }
+++        }
+ +        let sideways = (frame.width > frame.height) != self.native_wide;
+ +        if sideways != (turns % 2 == 1) {
+-+            // A late display update during rotation must not override a new
+-+            // orientation reported by the orientation service.
+-+            return;
+++            if self.mode.is_none() {
+++                return;
+++            }
+++            turns = u8::from(sideways);
+ +        }
+ +        if self.native_wide {
+ +            turns = (turns + 3) % 4;
+@@ -66,6 +95,24 @@
+ +        state.orientation = current.clone();
+ +        state.non_flat_orientation = current;
+ +    }
+++}
+++fn dimensions(size: &Value) -> Option<crate::png::PngDimensions> {
+++    let (w, h) = if let Some(a) = size.as_array() {
+++        (a.first()?, a.get(1)?)
+++    } else {
+++        let d = size.as_dictionary()?;
+++        (d.get("width")?, d.get("height")?)
+++    };
+++    let read = |v: &Value| {
+++        let f = v
+++            .as_real()
+++            .or_else(|| v.as_unsigned_integer().map(|x| x as f64))?;
+++        ((1.0..=16384.0).contains(&f) && f.fract() == 0.0).then_some(f as u32)
+++    };
+++    Some(crate::png::PngDimensions {
+++        width: read(w)?,
+++        height: read(h)?,
+++    })
+ +}
+ +fn choose(value: &Value) -> Option<Panel> {
+ +    let displays = value.as_dictionary()?.get("displays")?.as_array()?;
+@@ -130,17 +177,15 @@
+ +        Some("rot270") => Some(3),
+ +        _ => None,
+ +    };
+-+    if let Some(size) = display.get("nativeSize").and_then(Value::as_dictionary) {
+-+        let number = |k: &str| {
+-+            size.get(k).and_then(|v| {
+-+                v.as_real()
+-+                    .or_else(|| v.as_unsigned_integer().map(|x| x as f64))
+-+            })
+-+        };
+-+        if let (Some(w), Some(h)) = (number("width"), number("height")) {
+-+            panel.native_wide = w > h;
+-+        }
+-+    }
+++    panel.mode = display
+++        .get("currentMode")
+++        .and_then(Value::as_dictionary)
+++        .and_then(|d| d.get("size"))
+++        .and_then(dimensions);
+++    panel.native_wide = display
+++        .get("nativeSize")
+++        .and_then(dimensions)
+++        .is_some_and(|size| size.width > size.height);
+ +    Some(panel)
+ +}
+ +
+@@ -225,6 +270,53 @@
+ +        assert_eq!(choose(&v), Some(Panel::default()));
+ +    }
+ +    #[test]
+++    fn unturned_inner_capture_is_corrected_once_only() {
+++        let mut v = sample("off", "activeOn");
+++        let inner = v
+++            .as_dictionary_mut()
+++            .unwrap()
+++            .get_mut("displays")
+++            .unwrap()
+++            .as_array_mut()
+++            .unwrap()[1]
+++            .as_dictionary_mut()
+++            .unwrap();
+++        let mut mode = plist::Dictionary::new();
+++        mode.insert(
+++            "size".into(),
+++            Value::Array(vec![2007.0.into(), 2853u64.into()]),
+++        );
+++        inner.insert("currentMode".into(), Value::Dictionary(mode));
+++        inner.insert(
+++            "nativeSize".into(),
+++            Value::Array(vec![2007u64.into(), 2853u64.into()]),
+++        );
+++        let mut p = choose(&v).unwrap();
+++        use crate::png::PngDimensions;
+++        let tall = PngDimensions {
+++            width: 2007,
+++            height: 2853,
+++        };
+++        let wide = PngDimensions {
+++            width: 2853,
+++            height: 2007,
+++        };
+++        let cover = PngDimensions {
+++            width: 1398,
+++            height: 2034,
+++        };
+++        for rotation in [1, 3] {
+++            p.rotation = Some(rotation);
+++            assert_eq!(p.presented(tall), wide);
+++            assert_eq!(p.presented(wide), wide);
+++            assert_eq!(p.presented(cover), cover);
+++        }
+++        p.rotation = Some(0);
+++        assert_eq!(p.presented(tall), tall);
+++        let cover_panel = choose(&sample("activeOn", "off")).unwrap();
+++        assert_eq!(cover_panel.presented(tall), tall);
+++    }
+++    #[test]
+ +    fn both_inner_landscape_rotations() {
+ +        let mut p = choose(&sample("off", "activeOn")).unwrap();
+ +        let mut state = OrientationState {
+@@ -252,7 +344,7 @@
+ +    }
+ +}
+ diff --git a/Rust/DeviceHubFFI/src/protocol.rs b/Rust/DeviceHubFFI/src/protocol.rs
+-index 50d0452..f701a48 100644
++index 50d0452..6831ebf 100644
+ --- a/Rust/DeviceHubFFI/src/protocol.rs
+ +++ b/Rust/DeviceHubFFI/src/protocol.rs
+ @@ -47,6 +47,9 @@ use crate::{
+@@ -345,7 +437,7 @@
+                  command = controls.receive() => {
+                      let Some(command) = command else {
+                          break 'probe Err(PublicFailure::new("control_channel_closed",
+-@@ -575,23 +599,65 @@ async fn run_png_input_probe(
++@@ -575,24 +599,67 @@ async fn run_png_input_probe(
+                          break 'probe Err(PublicFailure::new("unsupported_probe_command",
+                              "png_input", false, "This runtime accepts touch, keyboard and cleanup."));
+                      }
+@@ -379,10 +471,12 @@
+                          Err(failure) => break 'probe Err(failure),
+                      };
+ -                    if probe_orientation_matches(dimensions, &previous_orientation, &after) {
++-                        if let Err(failure) = publish_probe_screenshot(emitter, screenshot, dimensions, &after) {
+ +                    // Re-check before publishing. On a fold/rotation, discard the
+ +                    // in-flight frame, release on the OLD display, then wait
+ +                    // for two consistent observations of the new orientation.
+ +                    let mut stable = true;
+++                    let presented = panel.presented(dimensions);
+ +                    if panel.multiple {
+ +                        let sample = duo::read(&mut info, &mut display_adapter, &mut display_handshake).await;
+ +                        match sample {
+@@ -402,18 +496,19 @@
+ +                            }
+ +                        }
+ +                        if stable {
+-+                            panel.align(dimensions, &mut after);
+++                            panel.align(presented, &mut after);
+ +                            if need_two_frames {
+ +                                stable = false;
+ +                                need_two_frames = false;
+ +                            }
+ +                        }
+ +                    }
+-+                    if stable && probe_orientation_matches(dimensions, &previous_orientation, &after) {
+-                         if let Err(failure) = publish_probe_screenshot(emitter, screenshot, dimensions, &after) {
+++                    if stable && probe_orientation_matches(presented, &previous_orientation, &after) {
+++                        if let Err(failure) = publish_probe_screenshot(emitter, screenshot, dimensions, presented, &after) {
+                              break 'probe Err(failure);
+                          }
+-@@ -613,6 +679,7 @@ async fn run_png_input_probe(
++                         if input_suspended {
++@@ -613,6 +680,7 @@ async fn run_png_input_probe(
+                              break 'probe Err(failure);
+                          }
+                      }
+@@ -421,7 +516,7 @@
+                      previous_orientation = after;
+                      next_capture = tokio::time::Instant::now() + Duration::from_millis(65);
+                      break;
+-@@ -621,9 +688,22 @@ async fn run_png_input_probe(
++@@ -621,12 +689,26 @@ async fn run_png_input_probe(
+          }
+      };
+      cleanup_inputs(&mut cleanup, &mut universal_hid, keyboard_service_id, &mut indigo_hid).await;
+@@ -444,7 +539,20 @@
+  fn publish_probe_screenshot(
+      emitter: &EventEmitter,
+      screenshot: Vec<u8>,
+-@@ -670,6 +750,17 @@ fn png_input_command_allowed(command: &ControlCommand) -> bool {
+++    encoded: crate::png::PngDimensions,
++     dimensions: crate::png::PngDimensions,
++     after: &OrientationState,
++ ) -> Result<(), PublicFailure> {
++@@ -640,7 +722,7 @@ fn publish_probe_screenshot(
++     };
++     update_geometry_orientation(&mut geometry, after)?;
++     emitter.display_geometry(geometry)?;
++-    emitter.screenshot(screenshot, dimensions)?;
+++    emitter.screenshot(screenshot, encoded)?;
++     emitter.phase(DhConnectionPhase::Ready, DhSessionState::Connected)
++ }
++ 
++@@ -670,6 +752,17 @@ fn png_input_command_allowed(command: &ControlCommand) -> bool {
+  #[cfg(test)]
+  mod png_input_tests {
+      use super::*;
+@@ -462,7 +570,7 @@
+      #[test]
+      fn screenshot_requires_stable_orientation_and_matching_dimensions() {
+          fn state(orientation: Orientation) -> OrientationState {
+-@@ -1083,8 +1174,8 @@ impl InputReleaseSink for HidInputReleaseSink<'_> {
++@@ -1083,8 +1176,8 @@ impl InputReleaseSink for HidInputReleaseSink<'_> {
+      async fn release(&mut self, action: InputReleaseAction) -> Result<(), HidError> {
+          match action {
+              InputReleaseAction::Touch => {
+@@ -473,7 +581,7 @@
+                      .await
+              }
+              InputReleaseAction::Keyboard => {
+-@@ -1356,35 +1447,35 @@ async fn handle_control_command(
++@@ -1356,35 +1449,35 @@ async fn handle_control_command(
+                      // Pessimistically mark active before the compound operation
+                      // so a failed release is balanced by teardown.
+                      cleanup.touch_active = true;
