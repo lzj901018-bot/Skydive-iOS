@@ -1,6 +1,15 @@
 name: Skydive Duo 兼容构建
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        description: Mac runner
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
+          - macos-15-intel
   push:
     branches: [main]
     paths:
@@ -9,12 +18,8 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Skydive 78 · iOS 27.2 link · ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [macos-26]
-    runs-on: ${{ matrix.image }}
+    name: Skydive 78 · iOS 27.2 link · ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 55
     defaults:
       run:
@@ -37,13 +42,15 @@ jobs:
           git apply --whitespace=nowarn ../Updates/rotation.patch
           git apply --whitespace=nowarn ../Updates/controls-zh.patch
           git apply --whitespace=nowarn ../Updates/duo78.diff
+          git apply --whitespace=nowarn ../Checks/duo78.diff
           python3 Scripts/test-bootstrap.py
+          bash Scripts/test-duo-clicks.sh
           git diff --check -- Config Examples
           swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
       - name: Prepare Apple tools
         if: runner.os == 'macOS'
         run: |
-          if [[ "${{ matrix.image }}" != xcode-27 ]]; then
+          if [[ "${{ inputs.runner || 'macos-15-intel' }}" != xcode-27 ]]; then
             xc=$(python3 -c 'import pathlib,re; print(max((p for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if "beta" not in p.name),key=lambda p:tuple(map(int,re.findall("[0-9]+",p.name)))))')
             sudo xcode-select -s "$xc/Contents/Developer"
           fi
@@ -62,7 +69,7 @@ jobs:
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Use the installed SDK for fallback compile hosts
-        if: runner.os == 'macOS' && matrix.image != 'xcode-27'
+        if: runner.os == 'macOS'
         run: |
           python3 Scripts/bootstrap.py
           python3 - <<'PY'
@@ -115,7 +122,7 @@ jobs:
           Path('Scripts/build-device.sh').write_text(before)
           Path('Scripts/build-ipa.sh').write_text('set -euo pipefail\nxcodegen generate --spec project.yml'+after.split('# Run integration tests after packaging')[0].replace('CODE_SIGNING_ALLOWED=NO build','CODE_SIGNING_ALLOWED=NO LD="$RUNNER_TEMP/duo-clang" LDPLUSPLUS="$RUNNER_TEMP/duo-clang" build'))
           PY
-      - name: Prepare iOS 27.2 link interfaces for the 26.6 toolchain
+      - name: Prepare iOS 27.2 link interfaces for Xcode 26
         run: |
           # Only declarative, version-pinned system text stubs for the link step.
           # Do not execute external SDK content, add frameworks, or edit binaries.
@@ -142,7 +149,8 @@ jobs:
           for obj in sdk.rglob('*'):
               assert obj.resolve().is_relative_to(sdk),obj
               if obj.is_dir() or obj.name=='SDKSettings.json': continue
-              assert obj.suffix=='.tbd' and not (obj.stat().st_mode & 0o111),obj
+              assert obj.suffix=='.tbd' and obj.is_file(),obj
+              if not obj.is_symlink(): obj.chmod(0o444)
               assert obj.read_bytes().lstrip().startswith((b'---',b'{')),obj
           assert (sdk/'usr/lib/libSystem.tbd').is_file()
           PY
@@ -162,6 +170,16 @@ jobs:
               args.extend(["-isysroot",new])
           os.execv(driver,[driver,*args])
           CLANG
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])/"duo-clang"
+          s=p.read_text()
+          for k,v in (("DUO_LINK_SDK",os.getcwd()),("DUO_CC",os.popen("xcrun --find clang").read().strip()),("DUO_COMPILE_SDK",os.popen("xcrun --sdk iphoneos --show-sdk-path").read().strip())):
+              assert v.startswith("/")
+              s=s.replace('os.environ["'+k+'"]',repr(v))
+          p.write_text(s)
+          PY
           chmod 700 "$RUNNER_TEMP/duo-clang"
       - name: Restore native libraries
         if: runner.os == 'macOS'
@@ -218,7 +236,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Skydive-Duo-ZH-78-${{ matrix.image }}
+          name: Skydive-Duo-ZH-78-${{ inputs.runner || 'macos-15-intel' }}
           path: upstream/Skydive-Duo-ZH-78.ipa
           if-no-files-found: error
       - name: Verify host tests
