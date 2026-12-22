@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [macos-26-intel]
+        image: [macos-26]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 55
     defaults:
@@ -115,7 +115,7 @@ jobs:
           Path('Scripts/build-device.sh').write_text(before)
           Path('Scripts/build-ipa.sh').write_text('set -euo pipefail\nxcodegen generate --spec project.yml'+after.split('# Run integration tests after packaging')[0].replace('CODE_SIGNING_ALLOWED=NO build','CODE_SIGNING_ALLOWED=NO LD="$RUNNER_TEMP/duo-clang" LDPLUSPLUS="$RUNNER_TEMP/duo-clang" build'))
           PY
-      - name: Prepare iOS 27.2 link interfaces for the Intel toolchain
+      - name: Prepare iOS 27.2 link interfaces for the 26.6 toolchain
         run: |
           # Only declarative, version-pinned system text stubs for the link step.
           # Do not execute external SDK content, add frameworks, or edit binaries.
