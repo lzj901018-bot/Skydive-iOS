@@ -10,11 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [xcode-27, macos-26]
+        image: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 8
     steps:
-      - run: xcodebuild -version && swift --version && xcrun --sdk iphoneos --show-sdk-version
+      - run: swift --version
+      - if: runner.os == 'macOS'
+        run: xcodebuild -version && ls /Applications/ | grep Xcode && xcrun --sdk iphoneos --show-sdk-version
       - uses: actions/checkout@v4
         with:
           repository: dhavlthakkar1991-ux/skydive-ios
