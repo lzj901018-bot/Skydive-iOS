@@ -7,15 +7,16 @@ on:
       - .github/workflows/skydive-inner.yml
       - Duo/*.patch
       - Updates/*.patch
+      - Updates/duo78.diff
 permissions:
   contents: read
 jobs:
   build:
-    name: Skydive 77 · ${{ matrix.image }}
+    name: Skydive 78 · ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
-        image: [macos-26-intel, ubuntu-latest]
+        image: [xcode-27, ubuntu-latest]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 55
     defaults:
@@ -38,6 +39,7 @@ jobs:
           cp ../Duo/native.patch Patches/duo-input.patch
           git apply --whitespace=nowarn ../Updates/rotation.patch
           git apply --whitespace=nowarn ../Updates/controls-zh.patch
+          git apply --whitespace=nowarn ../Updates/duo78.diff
           python3 Scripts/test-bootstrap.py
           git diff --check -- Config Examples
           swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
@@ -58,12 +60,19 @@ jobs:
       - name: Prepare Apple tools
         if: runner.os == 'macOS'
         run: |
-          if [[ "${{ matrix.image }}" != xcode-27 ]]; then
-            xc=$(python3 -c 'import pathlib,re; print(max((p for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if "beta" not in p.name),key=lambda p:tuple(map(int,re.findall("[0-9]+",p.name)))))')
-            sudo xcode-select -s "$xc/Contents/Developer"
-          fi
+          for x in /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app; do
+            if [ -d "$x" ]; then
+              sudo xcode-select -s "$x/Contents/Developer"
+              break
+            fi
+          done
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          python3 - <<'PY'
+          import subprocess
+          sdk = subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"], text=True).strip()
+          print("iPhoneOS SDK",sdk)
+          assert tuple(map(int,sdk.split(".")[:2])) >= (27,1), "Duo needs the 27.1 SDK or later"
+          PY
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 --max-time 90 'https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip' -o xcodegen.zip
           echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 --check
@@ -76,8 +85,8 @@ jobs:
             sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal --no-modify-path
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Use the installed SDK for fallback compile hosts
-        if: runner.os == 'macOS' && matrix.image != 'xcode-27'
+      - name: Prepare arm64 device build
+        if: runner.os == 'macOS'
         run: |
           python3 Scripts/bootstrap.py
           python3 - <<'PY'
@@ -91,27 +100,7 @@ jobs:
           replace('Scripts/build-macos.sh','cargo rg xcodegen','cargo grep xcodegen')
           for file in ('build-protocol-xcframework.sh','verify-protocol-xcframework.sh'):
               replace(hub+'Scripts/'+file,'rg -q','grep -Eq')
-          replace('Scripts/build-macos.sh','^Xcode 27','^Xcode 26')
           replace('Scripts/build-macos.sh','python3 Scripts/bootstrap.py','echo "Verified dependency already prepared"')
-          replace(hub+'Scripts/build-protocol-xcframework.sh','^Xcode 27','^Xcode 26')
-          for f in ['project.yml','Runtime/Package.swift',hub+'Scripts/build-protocol-xcframework.sh',hub+'Scripts/verify-protocol-xcframework.sh']:
-              replace(f,'"27.0"','"26.0"')
-          pkg=hub+'Packages/DeviceHubKit/Package.swift'
-          replace(pkg,'swift-tools-version: 6.4','swift-tools-version: 6.2')
-          replace(pkg,'.iOS(.v27)', '.iOS(.v26)')
-          # Swift 6.3 needs the error type written explicitly on each closure.
-          lifecycle=hub+'Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionLifecycle.swift'
-          replace(lifecycle,'throws(NativeSessionFailure) -> Void = { _ in',
-                  'throws(NativeSessionFailure) -> Void = { _ async throws(NativeSessionFailure) in')
-          factory=hub+'Sources/DeviceHubLive/DeviceHubNativeSessionClient.swift'
-          for args in ['request','command','requestID, outcome']:
-              replace(factory,'{ '+args+' in','{ '+args+' async throws(NativeSessionFailure) in')
-          replace(factory,'@Sendable () async throws(NativeSessionFailure) -> Void = {\n',
-                  '@Sendable () async throws(NativeSessionFailure) -> Void = { () async throws(NativeSessionFailure) in\n')
-          # Xcode 26 imports the throwing synchronous background task API.
-          replace('Examples/CellUseDemo/ContinuedWork.swift',
-                  'try await BGTaskScheduler.shared.submitTaskRequest(request)',
-                  'try BGTaskScheduler.shared.submit(request)')
           # Keep the link smoke test for the arm64 iPhone target.
           script=Path(hub+'Scripts/build-protocol-xcframework.sh')
           s=script.read_text()
@@ -128,7 +117,7 @@ jobs:
           source=Path('Scripts/build-macos.sh').read_text().replace(' aarch64-apple-ios-sim','')
           before,after=source.split('xcodegen generate --spec project.yml',1)
           Path('Scripts/build-device.sh').write_text(before)
-          Path('Scripts/build-ipa.sh').write_text('set -euo pipefail\nxcodegen generate --spec project.yml'+after)
+          Path('Scripts/build-ipa.sh').write_text('set -euo pipefail\nxcodegen generate --spec project.yml'+after.split('# Run integration tests after packaging')[0])
           PY
       - name: Restore native libraries
         if: runner.os == 'macOS'
@@ -138,7 +127,7 @@ jobs:
           path: |
             upstream/.build/devicehub/Rust/Artifacts/DeviceHubFFI.xcframework
             upstream/Vendor/EMProxy/target/aarch64-apple-ios/release/lib*.a
-          key: apple26-device-1.95-v1-${{ hashFiles('upstream/Patches/duo-input.patch','upstream/Patches/devicehub-media-diagnostics.patch','upstream/Scripts/build-glide-pairing.sh','upstream/Vendor/EMProxy/Cargo.lock') }}
+          key: apple27-device-1.95-v2-${{ hashFiles('upstream/Patches/duo-input.patch','upstream/Patches/devicehub-media-diagnostics.patch','upstream/Scripts/build-glide-pairing.sh','upstream/Vendor/EMProxy/Cargo.lock') }}
       - name: Compile device libraries
         if: runner.os == 'macOS' && steps.libs.outputs.cache-hit != 'true'
         run: bash Scripts/build-device.sh
@@ -167,17 +156,24 @@ jobs:
               assert z.testzip() is None
               root='Payload/CellUseDemo.app/'
               meta=plistlib.loads(z.read(root+'Info.plist'))
-              assert meta['CFBundleVersion']=='77'
+              assert meta['CFBundleVersion']=='78'
+              print("SDK",meta.get('DTSDKName'),"Xcode",meta.get('DTXcode'))
+              assert tuple(map(int,meta['DTSDKName'].removeprefix('iphoneos').split('.')[:2])) >= (27,1)
               assert not any('GlideTunnel.appex' in name for name in z.namelist())
               assert z.getinfo(root+meta['CFBundleExecutable']).file_size > 0
               assert len(meta['UISupportedInterfaceOrientations']) >= 3
               print(meta['CFBundleIdentifier'],meta['CFBundleVersion'])
-          f.rename('Skydive-Duo-ZH-77.ipa')
+          f.rename('Skydive-Duo-ZH-78.ipa')
           PY
-          shasum -a 256 Skydive-Duo-ZH-77.ipa
+          shasum -a 256 Skydive-Duo-ZH-78.ipa
       - uses: actions/upload-artifact@v4
-        if: always() && !cancelled() && runner.os == 'macOS' && hashFiles('upstream/Skydive-Duo-ZH-77.ipa') != ''
+        if: always() && !cancelled() && runner.os == 'macOS' && hashFiles('upstream/Skydive-Duo-ZH-78.ipa') != ''
         with:
-          name: Skydive-Duo-ZH-77-${{ matrix.image }}
-          path: upstream/Skydive-Duo-ZH-77.ipa
+          name: Skydive-Duo-ZH-78-${{ matrix.image }}
+          path: upstream/Skydive-Duo-ZH-78.ipa
           if-no-files-found: error
+      - name: Run additional macOS host tests
+        if: runner.os == 'macOS'
+        run: |
+          swift test
+          swift test --package-path Runtime
