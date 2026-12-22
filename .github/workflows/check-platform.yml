@@ -1,0 +1,23 @@
+name: Skydive platform check
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/check-platform.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [xcode-27, macos-26]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 8
+    steps:
+      - run: xcodebuild -version && swift --version && xcrun --sdk iphoneos --show-sdk-version
+      - uses: actions/checkout@v4
+        with:
+          repository: dhavlthakkar1991-ux/skydive-ios
+          ref: 1f26b54e2a99138ddcc600ef74f231076ba1f708
+          persist-credentials: false
+      - run: swift test
