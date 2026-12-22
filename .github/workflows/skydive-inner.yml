@@ -1,98 +1,121 @@
-name: Skydive Inner Screen
+name: Skydive Duo 中文版
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/skydive-inner.yml']
+    paths:
+      - .github/workflows/skydive-inner.yml
+      - Duo/*.patch
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 45
+    name: Skydive 77 · ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [xcode-27, macos-15, macos-26-intel, ubuntu-latest]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: upstream
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: dhavlthakkar1991-ux/skydive-ios
           ref: 1f26b54e2a99138ddcc600ef74f231076ba1f708
+          path: upstream
           persist-credentials: false
-      - name: Translate
+      - name: Prepare source and verify manifest
         run: |
-          cat > "$RUNNER_TEMP/zh.py" <<'PY'
-          import json, pathlib,zipfile,plistlib,sys
-          P=pathlib.Path
-          D=json.loads(r'''{"Getting ready…":"准备中…","Paused":"已暂停","No sound detected":"未检测到声音","Reply":"回复","Done":"完成","Needs help":"需要帮助","Working":"处理中","Listening":"正在听","Connecting…":"正在连接…","Approve on OpenAI":"在 OpenAI 确认授权","Talk to your iPhone":"用语音控制 iPhone","Ready to dive?":"准备好了吗？","Connect this iPhone":"连接这台 iPhone","Keep your iPhone upright while Skydive connects.":"连接时请保持 iPhone 竖直。","Finish signing in with OpenAI.":"请完成 OpenAI 登录。","Paste the code on OpenAI’s page and approve. Tap Done to return.":"在 OpenAI 页面粘贴验证码并授权，点“完成”返回。","Copy the code and open OpenAI in one tap.":"一键复制验证码并打开 OpenAI。","Use your voice to navigate apps.":"用语音操作应用。","Starting a session shares your screen and microphone with OpenAI.":"开始会话后，你的屏幕和麦克风内容将分享给 OpenAI。","Set up screen sharing and touch control.":"设置屏幕共享与触控。","Cancel":"取消","Stop session":"停止会话","Cancel sign-in":"取消登录","Connect ChatGPT":"连接 ChatGPT","Start session":"开始会话","Set up phone control":"设置手机控制","Settings closed. Tap Start session when you’re ready.":"设置已关闭。准备好后点“开始会话”。","Enable SkyDive in WireGuard and close other local relays using port 51820.":"在 WireGuard 中启用 SkyDive，关闭占用 51820 端口的其他本地中继。","Check Wi-Fi and Skydive’s Local Network permission, then try again.":"检查 Wi-Fi 和 Skydive 的本地网络权限后重试。","Hold your iPhone upright and tap Start again.":"请竖持 iPhone，再点开始。","Phone control is busy. Try again in a moment.":"手机控制正忙，请稍后重试。","Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again.":"无法验证配对。请在设置中打开“手机控制”重新配对。","Turn on Developer Mode in Settings under Privacy & Security.":"在设置的“隐私与安全性”中开启开发者模式。","Unlock this iPhone and try again.":"解锁这台 iPhone 后重试。","Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry.":"无法连接这台 iPhone。请检查 Wi-Fi，再点开始。","Replies":"回复记录","Settings":"设置","Read full message":"查看完整消息","Copy code & open OpenAI":"复制验证码并打开 OpenAI","Unmute and resume":"取消静音并继续","Resume":"继续","Pause":"暂停","Sign in with a code instead":"改用验证码登录","Sharing screen and microphone with OpenAI":"正在向 OpenAI 分享屏幕和麦克风内容","Pause or stop anytime":"随时可以暂停或停止","Connect ChatGPT?":"连接 ChatGPT？","Continue":"继续","Share screen and microphone?":"共享屏幕和麦克风？","Start listening":"开始聆听","Checking screen capture…":"正在检查截屏…","Screen capture is working.":"截屏正常。","Couldn’t connect. Check Phone control and try again.":"连接失败，请检查手机控制后重试。","Phone control":"手机控制","Set up the Action Button":"设置操作按钮","Press and hold the Action Button to open Skydive. Unlock your iPhone if asked.":"按住操作按钮打开 Skydive。如有提示，请解锁 iPhone。","Once set up, this starts sharing your screen and microphone with OpenAI. Your sharing confirmation setting still applies.":"设置后，启动时会向 OpenAI 分享屏幕和麦克风内容。共享确认设置仍然有效。","Action Button":"操作按钮","Test microphone":"测试麦克风","Usage & history":"用量与历史记录","Open apps directly":"直接打开应用","Use my alarm shortcut":"使用我的闹钟快捷指令","Say “Run my alarm shortcut” to run your saved Skydive Alarms shortcut once per session. Only enable this if you trust its actions.":"每次会话可说一次“Run my alarm shortcut”运行已保存的 Skydive Alarms。请仅在信任其操作时开启。","Clock, Spotify and Maps can open without Search. The optional alarm routine requires a trusted shortcut named Skydive Alarms.":"时钟、Spotify 和地图可直接打开。闹钟功能需使用名为 Skydive Alarms 的可信快捷指令。","Test phone control":"测试手机控制","Tests screen capture on this iPhone using the local VPN. No ChatGPT session starts.":"通过本地 VPN 测试本机截屏，不启动 ChatGPT 会话。","Ask before sharing next time":"下次共享前询问","Start session shares your screen and microphone with OpenAI until you pause or stop.":"开始会话后，将与 OpenAI 共享屏幕和麦克风内容，直到暂停或停止。","Sign out":"退出登录","An unofficial client for personal use.":"供个人使用的非官方客户端。","Sign out of Skydive?":"退出 Skydive？","Couldn’t sign out":"无法退出登录","OK":"好","Unlock your iPhone and try again.":"请解锁 iPhone 后重试。","Earlier run":"较早记录","Latest · ":"最近 · ","Account usage":"账户用量","Resets ":"重置时间 ","Account limits unavailable. Pull down to retry.":"无法获取账户限额，下拉重试。","Session history":"会话历史","Run":"运行","Build":"构建版本","Actions delivered":"已发送操作","Commands declined":"已拒绝指令","Help shown":"显示帮助","Input after last Help":"上次帮助后的输入","Yes":"是","None":"无","Time after last input":"距上次输入","Screen update timeouts":"屏幕更新超时次数","Time sharing":"共享时长","Weekly":"每周","No visible change":"无明显变化","Checking account change…":"正在检查账户变化…","No comparable usage readings yet.":"暂无可比较的用量数据。","Estimated usage":"估算用量","Based on account changes during the run. Other sessions, rounding and delayed updates can affect this estimate.":"根据本次运行期间账户变化估算。其他会话、取整及更新延迟可能影响结果。","First to last input":"首次到末次输入","Screen update after navigation":"导航后屏幕更新","Audio packets sent":"发送音频包","Video packets sent":"发送视频包","WebRTC signal":"WebRTC 信号","Detected":"已检测到","Silent":"静音","Microphone signal":"麦克风信号","Microphone retries":"麦克风重试次数","Screen update after tap":"点击后屏幕更新","Moving frames held back":"暂缓发送的动态帧","Scroll waits reaching 2 seconds":"滚动等待达两秒","Stale commands blocked":"已拦截过期指令","Command batches":"指令批次","Waiting for frames":"等待画面","Wait commands":"等待指令","Average frame processing":"平均帧处理时间","Duplicate frames skipped":"跳过重复帧","Performance":"性能","Frame processing includes resizing and duplicate checks. Input timing excludes startup and the final voice reply.":"帧处理包括缩放与重复检查。输入计时不含启动及最后的语音回复。","Session":"会话","End reason":"结束原因","Incomplete report":"报告不完整","Service error":"服务错误","Error references last reply":"错误涉及上一条回复","No":"否","Error before reply":"回复前错误","Error after reply":"回复后错误","Error queued":"错误已排队","Duration":"持续时间","Phone setup":"手机设置","Start to first sound":"启动到首次出声","Live connection":"实时连接","Audio interruptions":"音频中断","Screen frames per second":"屏幕帧率","Average frame age":"平均帧延迟","Control stalls":"控制卡顿","Timeline · newest first":"时间线 · 最新在前","Delete history":"删除历史记录","Delete all local session reports?":"删除本机所有会话报告？","Delete all reports":"删除全部报告","Couldn’t delete the report.":"无法删除报告。","The last 20 runs stay on this iPhone. Reports contain timing and action categories, never screenshots, audio, typed text or replies.":"本机保留最近 20 次记录，仅包含时间及操作类别，不含截图、音频、输入文字或回复。","No report yet. Your next live session will save a report here.":"暂无报告。下次实时会话后将在这里保存报告。","Screen update timed out":"屏幕更新超时","Reconnect your iPhone":"重新连接 iPhone","Give Skydive control":"允许 Skydive 控制手机","Setting up Skydive":"正在设置 Skydive","Pair this iPhone":"配对这台 iPhone","Your pairing code":"你的配对码","Preparing your code":"正在生成配对码","Which iPhone is this?":"这是哪台 iPhone？","Checking your iPhone":"正在检查 iPhone","You’re all set":"设置完成","Let’s try again":"请重试","Skydive will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on.":"将使用已保存的配对。请保持 iPhone 解锁并开启 Wi-Fi。","Skydive needs a local connection to see your screen and tap for you. You choose when to share with OpenAI.":"Skydive 需要通过本地连接查看屏幕并代你点击。你可以决定何时向 OpenAI 共享。","Allow the requests from iOS. You may need to enter your iPhone passcode.":"请允许 iOS 的请求，可能需要输入锁屏密码。","You’ll make a quick visit to Settings. Read the steps first so you know where to go.":"稍后需要打开系统设置，请先阅读步骤。","Stay here until your six-digit code appears.":"请留在此页，等待六位配对码出现。","Remember these digits before you switch to Settings. Only enter them on this iPhone.":"切换到设置前记住这六位数字。仅在本机输入。","Choose only the iPhone you’re holding.":"只选择手中的这台 iPhone。","Keep Wi-Fi on and hold your phone upright. Skydive is checking the screen and touch controls.":"保持 Wi-Fi 开启并竖持手机，正在检查屏幕和触控。","Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session.":"手机已连接。只有开始实时会话后才会向 OpenAI 共享屏幕。","Close":"关闭","Other controls":"其他控制","End phone session":"结束手机会话","Pair again":"重新配对","More options":"更多选项","Local network":"本地网络","Tap Allow so Skydive can find this iPhone.":"点“允许”，让 Skydive 找到本机。","Import the profile once. Turn on SkyDive in WireGuard, then return here. Switch it off after use.":"首次使用请导入配置，在 WireGuard 启用 SkyDive 后返回。使用后请关闭。","Open Settings":"打开设置","Go to Privacy & Security → Developer Mode.":"前往“隐私与安全性” → “开发者模式”。","Tap Pair with Skydive":"点选与 Skydive 配对","If asked, enter your iPhone passcode first.":"如有提示，先输入锁屏密码。","Enter Skydive’s six digits":"输入 Skydive 的六位配对码","Return to Skydive after pairing. If you forget the code, switch back here to read it again.":"配对后返回 Skydive。忘记配对码可切回此页查看。","Restart pairing":"重新开始配对","Screen connected":"屏幕已连接","Skydive can see this iPhone locally.":"Skydive 可在本地查看这台 iPhone 的屏幕。","Touch controls ready":"触控已就绪","Return to Skydive during a live session to stop it.":"实时会话期间可返回 Skydive 停止会话。","Reconnect":"重新连接","Start pairing":"开始配对","Open Skydive settings":"打开 Skydive 设置","Try again":"重试","Enable the exported SkyDive tunnel in WireGuard. Close any other local relay using port 51820 and retry.":"在 WireGuard 启用已导出的 SkyDive 隧道，关闭占用 51820 端口的其他本地中继，再重试。","Turn on Wi-Fi and allow Local Network in Skydive’s settings.":"请打开 Wi-Fi，并允许 Skydive 访问本地网络。","Please wait a moment and try again.":"请稍后重试。","Pairing timed out. Turn on Wi-Fi and start again for a fresh code.":"配对超时。打开 Wi-Fi 后重新获取配对码。","Pairing didn’t finish. Start again, select Skydive in Developer Mode and enter the new code promptly.":"配对未完成。请重新开始，在开发者模式中选择 Skydive 并及时输入新码。","Skydive couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in Skydive’s settings.":"无法连接本机。请开启 Wi-Fi、解锁手机并检查本地网络权限。","Turn on Local Network for Skydive, then come back and try again.":"允许 Skydive 访问本地网络后返回重试。","Open Settings → Privacy & Security → Developer Mode. Turn it on and follow the restart instructions.":"打开设置 → 隐私与安全性 → 开发者模式，开启后按提示重启。","End any other phone control session, then try again.":"请结束其他手机控制会话后重试。","Prepare developer services for this iOS version using a computer, then retry.":"请用电脑为此 iOS 版本准备开发者服务后重试。","Start pairing again. Select Skydive in Developer Mode and enter the latest code.":"重新配对，在开发者模式中选择 Skydive 并输入最新配对码。","Hold this iPhone upright, unlock it and try again.":"请竖持手机并解锁后重试。","Export SkyDive.conf":"导出 SkyDive.conf","Sign in":"登录","Start":"开始","Stop":"停止","Back":"返回","Copy":"复制","Allow":"允许","Connected":"已连接","Disconnected":"未连接","Sign in first.":"请先登录。","Your sign-in expired. Connect ChatGPT again.":"登录已过期，请重新连接 ChatGPT。"}''')
-          I={'NSLocalNetworkUsageDescription':'Skydive 通过本地网络发现并配对这台 iPhone，以便你用语音控制手机。','NSMicrophoneUsageDescription':'实时会话期间，麦克风采集的声音会分享给 OpenAI。'}
-          def strings(d):
-              return ''.join(json.dumps(k,ensure_ascii=False)+' = '+json.dumps(v,ensure_ascii=False)+';\n' for k,v in d.items()).encode('utf-8')
-          if sys.argv[1]=='translate':
-              for f in ['GlideHome','PhoneSetup']:
-                  p=P('Examples/CellUseDemo/'+f+'.swift')
-                  src=p.read_text()
-                  for k,v in D.items():
-                      src=src.replace('"'+k+'"','"'+v+'"')
-                  assert '手机控制' in src or '配对' in src
-                  p.write_text(src)
-              def edit(file,old,new):
-                  p=P('Examples/CellUseDemo/'+file+'.swift')
-                  s=p.read_text()
-                  assert s.count(old)==1,old
-                  p.write_text(s.replace(old,new))
-              edit('ProbeModel','deviceHubLive(probeScreenshots: true)','deviceHubLive(probeScreenshots: !UserDefaults.standard.bool(forKey: "skyInnerStream"))')
-              edit('GlideHome','@State private var screenCheck = ""','''@AppStorage("skyInnerStream") private var skyInnerStream = false
-              @State private var skyPreview: CGImage?
-              @State private var screenCheck = ""''')
-              edit('GlideHome','private func runPhoneCheck() async {','''private func runPhoneCheck() async {
-                  skyPreview = nil''')
-              edit('GlideHome','screenCheck = "截屏正常。"','''if let img = model.latestFrame?.image {
-                          skyPreview = img
-                          screenCheck = "本机采集 " + String(img.width) + " × " + String(img.height) + "，请核对预览内容"
-                      } else {
-                          screenCheck = "未取得画面，请重试。"
-                      }''')
-              edit('GlideHome','Button { checkingPhone = true } label: {','''Toggle("内屏实验模式", isOn: $skyInnerStream)
-                                  .onChange(of: skyInnerStream) { _, _ in
-                                      skyPreview = nil
-                                      screenCheck = "请完全退出并重新打开应用后再测试。"
-                                  }
-                              Text("默认关闭，使用原截图模式。开启后尝试实时显示流，可能影响麦克风。切换后需重启应用。请在会话结束后测试。").font(.footnote)
-                              Button { checkingPhone = true } label: {''')
-              edit('GlideHome','if !screenCheck.isEmpty {','''if let snapshot = skyPreview {
-                                  Image(decorative: snapshot, scale: 1.0, orientation: .up)
-                                      .resizable().scaledToFit().frame(maxHeight: 270)
-                                  Button("清除预览") { skyPreview = nil }
-                              }
-                              if !screenCheck.isEmpty {''')
-              edit('GlideHome','通过本地 VPN 测试本机截屏，不启动 ChatGPT 会话。','通过本地连接测试采集。预览仅保存在内存中，测试不会启动 ChatGPT 会话。')
-          else:
-              with zipfile.ZipFile(sys.argv[1]) as a,zipfile.ZipFile(sys.argv[2],'w',zipfile.ZIP_DEFLATED) as b:
-                  root='Payload/CellUseDemo.app/'
-                  for z in a.infolist():
-                      data=a.read(z)
-                      if z.filename==root+'Info.plist':
-                          x=plistlib.loads(data)
-                          x['CFBundleLocalizations']=['en','zh-Hans']
-                          data=plistlib.dumps(x,fmt=plistlib.FMT_BINARY)
-                      b.writestr(z,data)
-                  for n,m in [('Localizable',D),('InfoPlist',I)]:
-                      b.writestr(root+'zh-Hans.lproj/'+n+'.strings',strings(m))
-              with zipfile.ZipFile(sys.argv[2]) as a: assert a.testzip() is None
-          PY
-          python3 "$RUNNER_TEMP/zh.py" translate
-          swiftc -frontend -parse Examples/CellUseDemo/{GlideHome,PhoneSetup,ProbeModel}.swift
-      - name: Build
+          git apply --whitespace=nowarn ../Duo/landscape.patch
+          git apply --whitespace=nowarn ../Duo/app.patch
+          cp ../Duo/native.patch Patches/duo-input.patch
+          python3 Scripts/test-bootstrap.py
+          git diff --check -- Config Examples
+          swiftc -frontend -parse Examples/CellUseDemo/*.swift Examples/SharedBrand/*.swift Examples/SkydiveActivity/*.swift
+      - name: Verify native control, geometry and input
+        if: runner.os == 'Linux'
         run: |
-          brew install xcodegen ripgrep
+          python3 Scripts/bootstrap.py
+          rustup toolchain install 1.95.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.95.0
+          sed '/^bash Scripts\/build-protocol-xcframework.sh/,$d' Scripts/build-glide-pairing.sh > Scripts/prepare-native.sh
+          bash Scripts/prepare-native.sh
+          cargo test --manifest-path .build/glide-pairing/Rust/Cargo.toml --locked
+          bash Scripts/test-reconnect.sh
+          sed 's/\.dylib/.so/g' Scripts/test-landscape.sh > Scripts/geometry-linux.sh
+          bash Scripts/geometry-linux.sh
+          swift test
+          swift test --package-path Runtime
+      - name: Prepare Apple tools
+        if: runner.os == 'macOS'
+        run: |
+          if [[ "${{ matrix.image }}" != xcode-27 ]]; then
+            xc=$(python3 -c 'import pathlib,re; print(max((p for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if "beta" not in p.name),key=lambda p:tuple(map(int,re.findall("[0-9]+",p.name)))))')
+            sudo xcode-select -s "$xc/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v xcodegen || brew install xcodegen
+          command -v rg || brew install ripgrep
           if ! command -v rustup >/dev/null; then
-            curl -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup.sh"
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup.sh"
             sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal --no-modify-path
           fi
-          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Use the installed SDK for fallback compile hosts
+        if: runner.os == 'macOS' && matrix.image != 'xcode-27'
+        run: |
+          python3 Scripts/bootstrap.py
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(path,old,new):
+              f=Path(path)
+              s=f.read_text()
+              assert old in s, (path,old)
+              f.write_text(s.replace(old,new))
+          hub='.build/devicehub/'
+          replace('Scripts/build-macos.sh','^Xcode 27','^Xcode 26')
+          replace('Scripts/build-macos.sh','python3 Scripts/bootstrap.py','echo "Verified dependency already prepared"')
+          replace(hub+'Scripts/build-protocol-xcframework.sh','^Xcode 27','^Xcode 26')
+          for f in ['project.yml','Runtime/Package.swift',hub+'Scripts/build-protocol-xcframework.sh',hub+'Scripts/verify-protocol-xcframework.sh']:
+              replace(f,'"27.0"','"26.0"')
+          pkg=hub+'Packages/DeviceHubKit/Package.swift'
+          replace(pkg,'swift-tools-version: 6.4','swift-tools-version: 6.2')
+          replace(pkg,'.iOS(.v27)', '.iOS(.v26)')
+          PY
+      - name: Build unsigned iPhone application
+        if: runner.os == 'macOS'
+        run: |
           bash Scripts/build-macos.sh
-          python3 "$RUNNER_TEMP/zh.py" .build/cell-use-demo-unsigned.ipa Skydive-Inner.ipa
+          bash Scripts/test-landscape.sh
+      - name: Verify package and name IPA
+        if: always() && !cancelled() && runner.os == 'macOS'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib, zipfile
+          f=Path('.build/cell-use-demo-unsigned.ipa')
+          with zipfile.ZipFile(f) as z:
+              assert z.testzip() is None
+              root='Payload/CellUseDemo.app/'
+              meta=plistlib.loads(z.read(root+'Info.plist'))
+              assert meta['CFBundleVersion']=='77'
+              assert not any('GlideTunnel.appex' in name for name in z.namelist())
+              assert z.getinfo(root+meta['CFBundleExecutable']).file_size > 0
+              assert len(meta['UISupportedInterfaceOrientations']) >= 3
+              print(meta['CFBundleIdentifier'],meta['CFBundleVersion'])
+          f.rename('Skydive-Duo-ZH-77.ipa')
+          PY
+          shasum -a 256 Skydive-Duo-ZH-77.ipa
       - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && runner.os == 'macOS' && hashFiles('upstream/Skydive-Duo-ZH-77.ipa') != ''
         with:
-          name: Skydive-Inner
-          path: Skydive-Inner.ipa
+          name: Skydive-Duo-ZH-77-${{ matrix.image }}
+          path: upstream/Skydive-Duo-ZH-77.ipa
           if-no-files-found: error
-
