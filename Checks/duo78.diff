@@ -1,0 +1,89 @@
+diff --git a/Scripts/test-duo-clicks.sh b/Scripts/test-duo-clicks.sh
+new file mode 100644
+index 0000000..ab6c391
+--- /dev/null
++++ b/Scripts/test-duo-clicks.sh
+@@ -0,0 +1,46 @@
++#!/usr/bin/env bash
++set -eu
++cd "$(dirname "$0")/.."
++ext=so
++if [[ $(uname -s) == Darwin ]]; then ext=dylib; fi
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++swiftc -swift-version 6 -emit-module -emit-library -module-name CellUse Sources/CellUse/*.swift -o "$tmp/libCellUse.$ext" -emit-module-path "$tmp/CellUse.swiftmodule"
++cat > "$tmp/main.swift" <<'SWIFT'
++import Foundation
++import CellUse
++struct GlideError:Error{let message:String; init(_ s:String){message=s}}
++func accepts(_ w:Int,_ h:Int,_ x:Double,_ y:Double, count:Int=1)->Bool{
++    var c=GlideCursor(width:w,height:h)
++    let actual = try? c.decode(["type":"computer.click","x":x,"y":y,"count":count])
++    return actual == .tap(x:x/Double(w),y:y/Double(h))
++}
++precondition(accepts(1081,1536,70,78))
++precondition(accepts(720,1024,47,52))
++precondition(accepts(2007,2853,130,145))
++precondition(accepts(1081,1536,990,1265))
++precondition(!accepts(1081,1536,70,12))
++precondition(!accepts(1081,1536,70,78,count:2))
++precondition(!accepts(1081,1536,3,78))
++precondition(!accepts(1081,1536,570,78))
++precondition(!accepts(1081,1536,1050,78))
++precondition(!accepts(1081,1536,70,1500))
++precondition(!accepts(720,1500,47,73))
++precondition(accepts(720,1500,47,100))
++precondition(!accepts(1536,1081,90,51))
++precondition(accepts(1536,1081,90,72))
++var c=GlideCursor(width:1081,height:1536)
++do {
++    _=try c.decode(["type":"computer.drag","from":["x":70.0,"y":78.0],"to":["x":350.0,"y":250.0]])
++    fatalError("unexpected top drag")
++} catch {}
++var n=NavigationFeedback()
++n.began(at:Date(),tap:true,target:CGPoint(x:0.064,y:0.051))
++precondition(!n.accepts(arrival:3,kind:"computer.click"))
++n.published(at:5)
++precondition(!n.accepts(arrival:4,kind:"computer.click"))
++precondition(n.accepts(arrival:6,kind:"computer.click"))
++print("18 tap and navigation checks passed")
++SWIFT
++swiftc -swift-version 6 -I "$tmp" -L "$tmp" -lCellUse Examples/CellUseDemo/GlideCommands.swift "$tmp/main.swift" -o "$tmp/test"
++LD_LIBRARY_PATH="$tmp" DYLD_LIBRARY_PATH="$tmp" "$tmp/test"
+diff --git a/Scripts/test-glide.sh b/Scripts/test-glide.sh
+index b5e87e9..d6c2db4 100644
+--- a/Scripts/test-glide.sh
++++ b/Scripts/test-glide.sh
+@@ -12,7 +12,7 @@ precondition(GlideCommand.local("TYPE Hello") == .typeText("Hello"))
+ precondition(GlideCommand.local("Type " + String(repeating:"x",count:33)) == nil)
+ precondition(GlideCommand.local("send email") == nil)
+ func parse(_ json: String) -> PhoneAction? {
+-    try? JSONDecoder().decode(GlideAgent.Reply.self, from: Data(json.utf8)).validated()
++    try? JSONDecoder().decode(GlideAgent.Reply.self, from: Data(json.utf8)).validated(width:720,height:1024)
+ }
+ precondition(parse(#"{"action":"tap","x":0.2,"y":0.4}"#) == .tap(x:0.2,y:0.4))
+ precondition(parse(#"{"action":"tap","x":1.2,"y":0.4}"#) == nil)
+@@ -20,6 +20,14 @@ precondition(parse(#"{"action":"tap"}"#) == nil)
+ precondition(parse(#"{"action":"submit"}"#) == nil)
+ precondition(parse(#"{"action":"type","text":"abc\n"}"#) == nil)
+ precondition(parse(#"{"action":"finish"}"#) == .finish)
++precondition(parse(#"{"action":"tap","x":0.065,"y":0.051}"#) == .tap(x:0.065,y:0.051))
++precondition(parse(#"{"action":"tap","x":0.065,"y":0.02}"#) == nil)
++precondition(parse(#"{"action":"tap","x":0.75,"y":0.05}"#) == nil)
++precondition(parse(#"{"action":"tap","x":0.91,"y":0.82}"#) == .tap(x:0.91,y:0.82))
++precondition(parse(#"{"action":"delete"}"#) == nil)
++precondition(parse(#"{"action":"send"}"#) == nil)
++precondition(GlideCommand.local("向下滚动") == GlideCommand.local("Scroll down"))
++precondition(GlideCommand.local("向上滚动") == GlideCommand.local("Scroll up"))
+ import AppKit
+ func sample(_ labels: [String]) throws -> PhoneObservation {
+     let image = NSImage(size: NSSize(width: 600, height: 1000))
+@@ -40,7 +48,7 @@ let duplicate = try await agent.nextAction(for: sample(["General","General"]))
+ precondition(duplicate.action == .finish)
+ let missing = try await agent.nextAction(for: sample(["Music"]))
+ precondition(missing.action == .finish)
+-print("13 Glide checks passed")
++print("21 Glide checks passed")
+ SWIFT
+ swiftc -swift-version 6 -I "$tmp" -L "$tmp" -lCellUse -Xlinker -rpath -Xlinker "$tmp" Examples/CellUseDemo/GlideAgent.swift "$tmp/main.swift" -o "$tmp/check"
+ "$tmp/check"
